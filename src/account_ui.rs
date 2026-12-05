@@ -1,8 +1,8 @@
 //! Account setup uses the same field geometry for painting and event delivery.
 use crate::backend::{Config, Credential, Error, Protocol, Result, Security};
-use appcore::prelude::*;
 use appcore::viewkit::event::{EventContext, EventResult, ViewEvent};
 use appcore::viewkit::view::PaintContext;
+use appcore::{localization::Language, prelude::*};
 use std::cell::{Cell, RefCell};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,6 +29,7 @@ impl Provider {
     }
 }
 pub struct AccountForm {
+    language: Language,
     pub open: Cell<bool>,
     pub page: Cell<AccountPage>,
     pub provider: Cell<Provider>,
@@ -40,15 +41,6 @@ pub struct AccountForm {
     invalid: Cell<Option<usize>>,
     states: Vec<TextFieldInteractionState>,
 }
-const LABELS: [&str; 7] = [
-    "Email address",
-    "Username",
-    "Password",
-    "Incoming server",
-    "Port",
-    "Outgoing server",
-    "Port",
-];
 fn rect(b: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::new(b.origin.x + x, b.origin.y + y, w.max(0.0), h)
 }
@@ -59,12 +51,15 @@ impl AccountForm {
             .invalid(self.invalid.get() == Some(index))
             .placeholder(match index {
                 0 => "name@example.com",
-                1 => "Same as email address",
+                1 => self
+                    .language
+                    .text("Same as email address", "メールアドレスと同じ"),
                 2 => {
                     if self.provider.get() == Provider::Gmail {
-                        "Google app password"
+                        self.language
+                            .text("Google app password", "Google のアプリパスワード")
                     } else {
-                        "Password"
+                        self.language.text("Password", "パスワード")
                     }
                 }
                 3 => {
@@ -75,12 +70,13 @@ impl AccountForm {
                     }
                 }
                 5 => "smtp.example.com",
-                _ => LABELS[index],
+                _ => self.language.text("Port", "ポート"),
             })
     }
-    pub fn new() -> Self {
+    pub fn new(language: Language) -> Self {
         let states: Vec<_> = (0..7).map(|_| TextFieldInteractionState::new()).collect();
         let form = Self {
+            language,
             open: Cell::new(false),
             page: Cell::new(AccountPage::Choose),
             provider: Cell::new(Provider::Imap),
@@ -147,26 +143,50 @@ impl AccountForm {
     pub fn fields(&self, b: Rect) -> Vec<(usize, Rect, &'static str)> {
         let w = (b.size.width - 48.0).max(0.0);
         let mut fields = vec![
-            (0, rect(b, 24.0, 144.0, w, 32.0), "Email address"),
+            (
+                0,
+                rect(b, 24.0, 144.0, w, 32.0),
+                self.language.text("Email address", "メールアドレス"),
+            ),
             (
                 2,
                 rect(b, 24.0, 220.0, w, 32.0),
                 if self.provider.get() == Provider::Gmail {
-                    "App password"
+                    self.language.text("App password", "アプリパスワード")
                 } else {
-                    "Password"
+                    self.language.text("Password", "パスワード")
                 },
             ),
         ];
         if self.expanded() {
             fields.extend([
-                (3, rect(b, 24.0, 412.0, w, 32.0), "Server address"),
-                (4, rect(b, 24.0, 478.0, 96.0, 32.0), "Port"),
-                (5, rect(b, 24.0, 582.0, w, 32.0), "Server address"),
-                (6, rect(b, 24.0, 648.0, 96.0, 32.0), "Port"),
+                (
+                    3,
+                    rect(b, 24.0, 412.0, w, 32.0),
+                    self.language.text("Server address", "サーバーアドレス"),
+                ),
+                (
+                    4,
+                    rect(b, 24.0, 478.0, 96.0, 32.0),
+                    self.language.text("Port", "ポート"),
+                ),
+                (
+                    5,
+                    rect(b, 24.0, 582.0, w, 32.0),
+                    self.language.text("Server address", "サーバーアドレス"),
+                ),
+                (
+                    6,
+                    rect(b, 24.0, 648.0, 96.0, 32.0),
+                    self.language.text("Port", "ポート"),
+                ),
             ]);
             if self.advanced.get() {
-                fields.push((1, rect(b, 24.0, 764.0, w, 32.0), "Username"));
+                fields.push((
+                    1,
+                    rect(b, 24.0, 764.0, w, 32.0),
+                    self.language.text("Username", "ユーザー名"),
+                ));
             }
         }
         for (_, frame, _) in &mut fields {
@@ -187,7 +207,13 @@ impl AccountForm {
         self.feedback.borrow_mut().clear();
         let email = self.states[0].value().trim().to_owned();
         if crate::mime::address(&email).is_err() {
-            return Err(self.invalid(0, "Enter a valid email address."));
+            return Err(self.invalid(
+                0,
+                self.language.text(
+                    "Enter a valid email address.",
+                    "有効なメールアドレスを入力してください。",
+                ),
+            ));
         }
         let username = self.states[1].value().trim().to_owned();
         let incoming_port = self.states[4]
@@ -195,20 +221,39 @@ impl AccountForm {
             .parse::<u16>()
             .ok()
             .filter(|p| *p != 0)
-            .ok_or_else(|| self.invalid(4, "Enter an incoming server port from 1 to 65535."))?;
+            .ok_or_else(|| {
+                self.invalid(
+                    4,
+                    self.language.text(
+                        "Enter an incoming server port from 1 to 65535.",
+                        "受信サーバーのポートを1〜65535の範囲で入力してください。",
+                    ),
+                )
+            })?;
         let smtp_port = self.states[6]
             .value()
             .parse::<u16>()
             .ok()
             .filter(|p| *p != 0)
-            .ok_or_else(|| self.invalid(6, "Enter an outgoing server port from 1 to 65535."))?;
+            .ok_or_else(|| {
+                self.invalid(
+                    6,
+                    self.language.text(
+                        "Enter an outgoing server port from 1 to 65535.",
+                        "送信サーバーのポートを1〜65535の範囲で入力してください。",
+                    ),
+                )
+            })?;
         let incoming_host = self.states[3].value().trim().to_owned();
         let smtp_host = self.states[5].value().trim().to_owned();
         for (i, host) in [(3, &incoming_host), (5, &smtp_host)] {
             if crate::backend::validate_server(host).is_err() {
                 return Err(self.invalid(
                     i,
-                    "Enter the server address provided by your email service.",
+                    self.language.text(
+                        "Enter the server address provided by your email service.",
+                        "メールサービスが指定するサーバーアドレスを入力してください。",
+                    ),
                 ));
             }
         }
@@ -226,7 +271,10 @@ impl AccountForm {
         if config.validate().is_err() {
             return Err(self.invalid(
                 1,
-                "Check the email address and username in Advanced Settings.",
+                self.language.text(
+                    "Check the email address and username in Advanced Settings.",
+                    "詳細設定でメールアドレスとユーザー名を確認してください。",
+                ),
             ));
         }
         let mut password = zeroize::Zeroizing::new(self.states[2].take_value());
@@ -237,9 +285,15 @@ impl AccountForm {
             return Err(self.invalid(
                 2,
                 if self.provider.get() == Provider::Gmail {
-                    "Enter a Google app password."
+                    self.language.text(
+                        "Enter a Google app password.",
+                        "Google のアプリパスワードを入力してください。",
+                    )
                 } else {
-                    "Enter your account password."
+                    self.language.text(
+                        "Enter your account password.",
+                        "メールアカウントのパスワードを入力してください。",
+                    )
                 },
             ));
         }
@@ -262,26 +316,28 @@ impl AccountForm {
             self.field(i).paint(frame, c);
         }
         if self.provider.get() == Provider::Gmail {
-            Text::caption("Use an app password from your Google Account.\nYour regular Google password will not work.").color(c.theme.colors.text_secondary).paint(rect(b,24.0,296.0,b.size.width-48.0,44.0),c);
+            Text::caption(self.language.text("Use an app password from your Google Account.\nYour regular Google password will not work.", "Google アカウントで発行したアプリパスワードを入力してください。\n通常の Google パスワードは使えません。")).color(c.theme.colors.text_secondary).paint(rect(b,24.0,296.0,b.size.width-48.0,44.0),c);
         }
         if self.expanded() {
-            Text::label("Incoming Mail").paint(rect(b, 24.0, 388.0, b.size.width - 48.0, 24.0), c);
+            Text::label(self.language.text("Incoming Mail", "受信メール"))
+                .paint(rect(b, 24.0, 388.0, b.size.width - 48.0, 24.0), c);
             Text::caption(self.provider.get().title())
                 .color(c.theme.colors.text_secondary)
                 .alignment(TextAlignment::End)
                 .paint(rect(b, b.size.width - 100.0, 388.0, 76.0, 24.0), c);
-            Text::caption("Connection security")
+            Text::caption(self.language.text("Connection security", "接続の暗号化"))
                 .color(c.theme.colors.text_secondary)
                 .paint(rect(b, 140.0, 488.0, b.size.width - 164.0, 20.0), c);
             Rectangle::new()
                 .color(RectangleColor::Custom(c.theme.colors.border))
                 .paint(rect(b, 24.0, 544.0, b.size.width - 48.0, 1.0), c);
-            Text::label("Outgoing Mail").paint(rect(b, 24.0, 558.0, b.size.width - 48.0, 24.0), c);
+            Text::label(self.language.text("Outgoing Mail", "送信メール"))
+                .paint(rect(b, 24.0, 558.0, b.size.width - 48.0, 24.0), c);
             Text::caption("SMTP")
                 .color(c.theme.colors.text_secondary)
                 .alignment(TextAlignment::End)
                 .paint(rect(b, b.size.width - 100.0, 558.0, 76.0, 24.0), c);
-            Text::caption("Connection security")
+            Text::caption(self.language.text("Connection security", "接続の暗号化"))
                 .color(c.theme.colors.text_secondary)
                 .paint(rect(b, 140.0, 658.0, b.size.width - 164.0, 20.0), c);
         }
@@ -300,7 +356,7 @@ mod tests {
     use super::*;
     #[test]
     fn gmail_only_requests_credentials_until_advanced_is_opened() {
-        let f = AccountForm::new();
+        let f = AccountForm::new(Language::English);
         f.preset(0);
         let b = Rect::new(20.0, 10.0, 320.0, 1000.0);
         assert_eq!(
@@ -316,7 +372,7 @@ mod tests {
     }
     #[test]
     fn invalid_fields_keep_password_until_a_valid_submission() {
-        let f = AccountForm::new();
+        let f = AccountForm::new(Language::English);
         f.preset(0);
         f.states[0].set_value("bad");
         f.states[2].set_value("abcd efgh ijkl mnop");
@@ -334,7 +390,7 @@ mod tests {
         for width in [320.0, 400.0, 560.0] {
             for kind in [0, 1, 2] {
                 for advanced in [false, true] {
-                    let f = AccountForm::new();
+                    let f = AccountForm::new(Language::English);
                     f.preset(kind);
                     f.advanced.set(advanced);
                     let b = Rect::new(32.0, 18.0, width, 1200.0);

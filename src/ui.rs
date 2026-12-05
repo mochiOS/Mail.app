@@ -3,7 +3,6 @@ use crate::backend::{self, Account, Error, Result};
 use crate::layout::{Layout, MESSAGE_ROW_HEIGHT, STATUS_HEIGHT, Width};
 use crate::model::{Folder, Mailbox, Model, Page};
 use crate::protocol::ImapFlag;
-use appcore::prelude::*;
 #[cfg(test)]
 use appcore::viewkit::draw_command::DrawCommand;
 use appcore::viewkit::event::{
@@ -11,6 +10,7 @@ use appcore::viewkit::event::{
 };
 use appcore::viewkit::platform::{CursorIcon, Key, PointerButton};
 use appcore::viewkit::view::{Constraints, MeasureContext, PaintContext};
+use appcore::{localization::Language, prelude::*};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
@@ -57,6 +57,7 @@ enum Split {
     List,
 }
 struct Draft {
+    language: Language,
     to: TextFieldInteractionState,
     subject: TextFieldInteractionState,
     body: TextEditorInteractionState,
@@ -65,15 +66,16 @@ struct Draft {
     editor: TextEditor,
 }
 impl Draft {
-    fn new() -> Self {
+    fn new(language: Language) -> Self {
         let to = TextFieldInteractionState::new();
         let subject = TextFieldInteractionState::new();
         let body = TextEditorInteractionState::new();
         let subject_field = TextField::with_interaction(subject.clone())
             .bordered(false)
-            .placeholder("Add a subject");
+            .placeholder(language.text("Add a subject", "件名を入力"));
         let editor = TextEditor::with_interaction(body.clone()).bordered(false);
         Self {
+            language,
             to,
             subject,
             body,
@@ -95,10 +97,25 @@ impl Draft {
     }
     fn recipient_hint(&self) -> String {
         match crate::mime::recipients(&self.to.value()) {
-            Ok(addresses) if addresses.len() == 1 => "1 recipient".into(),
-            Ok(addresses) => format!("{} recipients", addresses.len()),
-            Err(_) if self.recipient_invalid() => "Check email addresses.".into(),
-            Err(_) => "Separate addresses with commas.".into(),
+            Ok(addresses) => match self.language {
+                Language::English if addresses.len() == 1 => "1 recipient".into(),
+                Language::English => format!("{} recipients", addresses.len()),
+                Language::Japanese => format!("宛先{}件", addresses.len()),
+            },
+            Err(_) if self.recipient_invalid() => self
+                .language
+                .text(
+                    "Check email addresses.",
+                    "メールアドレスを確認してください。",
+                )
+                .into(),
+            Err(_) => self
+                .language
+                .text(
+                    "Separate addresses with commas.",
+                    "複数の宛先はカンマで区切ります。",
+                )
+                .into(),
         }
     }
 }
@@ -110,6 +127,7 @@ struct DraftRecord {
     body: String,
 }
 struct Core {
+    language: Language,
     model: RefCell<Model>,
     preview: Cell<bool>,
     form: AccountForm,
@@ -232,7 +250,13 @@ impl Core {
     fn start(&self, job: Job) {
         // Sample accounts are UI fixtures, never service/Keychain identities.
         if self.preview.get() && !matches!(&job, Job::Add(_)) {
-            *self.status.borrow_mut() = "Preview · Sample messages. No email is sent.".into();
+            *self.status.borrow_mut() = self
+                .language
+                .text(
+                    "Preview · Sample messages. No email is sent.",
+                    "プレビュー用のサンプルです。メールは送信されません。",
+                )
+                .into();
             return;
         }
         if self.worker.borrow().is_some() {
@@ -249,18 +273,28 @@ impl Core {
         *self.status.borrow_mut() = match &job {
             Job::Flag(change) => {
                 if self.flag_error.get().is_some() {
-                    "Some message updates failed. Use Get Mail to refresh. Updating remaining messages…".into()
+                    self.language.text("Some message updates failed. Use Get Mail to refresh. Updating remaining messages…", "一部のメールを更新できませんでした。残りのメールを更新しています。内容は「受信」で確認できます。").into()
                 } else {
                     match change.flag {
-                        ImapFlag::Seen => "Updating read status…",
-                        ImapFlag::Flagged => "Updating flag…",
+                        ImapFlag::Seen => self
+                            .language
+                            .text("Updating read status…", "既読状態を更新しています…"),
+                        ImapFlag::Flagged => self
+                            .language
+                            .text("Updating flag…", "フラグを更新しています…"),
                     }
                     .into()
                 }
             }
-            Job::Sync(_, a) => format!("Receiving mail for {}…", a.config.email),
-            Job::Send(_, a, _) => format!("Sending from {}…", a.config.email),
-            _ => "Connecting…".into(),
+            Job::Sync(_, a) => match self.language {
+                Language::English => format!("Receiving mail for {}…", a.config.email),
+                Language::Japanese => format!("{} のメールを受信しています…", a.config.email),
+            },
+            Job::Send(_, a, _) => match self.language {
+                Language::English => format!("Sending from {}…", a.config.email),
+                Language::Japanese => format!("{} から送信しています…", a.config.email),
+            },
+            _ => self.language.text("Connecting…", "接続しています…").into(),
         };
         if std::thread::Builder::new()
             .name("Mail network".into())
@@ -275,7 +309,7 @@ impl Core {
             if starting_flag {
                 self.flag_error.set(Some(Error::Network));
             }
-            *self.status.borrow_mut() = Error::Network.label().into();
+            *self.status.borrow_mut() = Error::Network.label(self.language).into();
         }
     }
     fn flag_pending(
@@ -316,8 +350,13 @@ impl Core {
             return;
         }
         if self.flag_queue.borrow().len() >= 2000 {
-            *self.status.borrow_mut() =
-                "Too many pending message updates. Wait for them to finish.".into();
+            *self.status.borrow_mut() = self
+                .language
+                .text(
+                    "Too many pending message updates. Wait for them to finish.",
+                    "更新待ちのメールが多すぎます。処理の完了をお待ちください。",
+                )
+                .into();
             return;
         }
         if self.active_flag.borrow().is_none() && self.flag_queue.borrow().is_empty() {
@@ -369,9 +408,9 @@ impl Core {
                 if was_flag {
                     self.flag_error.set(Some(e));
                 }
-                *self.status.borrow_mut() = e.label().into();
+                *self.status.borrow_mut() = e.label(self.language).into();
                 if self.form.open.get() {
-                    *self.form.feedback.borrow_mut() = e.label().into();
+                    *self.form.feedback.borrow_mut() = e.label(self.language).into();
                 }
             }
             Ok(reply) => {
@@ -387,25 +426,34 @@ impl Core {
                             *self.status.borrow_mut() = self.flag_error.get().map_or_else(
                                 || {
                                     match change.flag {
-                                        ImapFlag::Seen => "Read status updated.",
-                                        ImapFlag::Flagged => "Flag updated.",
+                                        ImapFlag::Seen => self.language.text(
+                                            "Read status updated.",
+                                            "既読状態を更新しました。",
+                                        ),
+                                        ImapFlag::Flagged => self
+                                            .language
+                                            .text("Flag updated.", "フラグを更新しました。"),
                                     }
                                     .into()
                                 },
-                                |e| e.label().into(),
+                                |e| e.label(self.language).into(),
                             );
                         } else {
                             self.flag_error.set(Some(Error::MailboxChanged));
-                            *self.status.borrow_mut() = Error::MailboxChanged.label().into();
+                            *self.status.borrow_mut() =
+                                Error::MailboxChanged.label(self.language).into();
                         }
                     }
                     Reply::Loaded(accounts) => {
                         self.accounts_loaded.set(true);
                         m.accounts = accounts;
                         *self.status.borrow_mut() = if m.accounts.is_empty() {
-                            "Add an account to start using Mail."
+                            ""
                         } else {
-                            "Choose a mailbox, then Get Mail to refresh it."
+                            self.language.text(
+                                "Choose a mailbox, then Get Mail to refresh it.",
+                                "メールボックスを選び、「受信」で更新できます。",
+                            )
                         }
                         .into();
                     }
@@ -425,7 +473,10 @@ impl Core {
                         });
                         self.form.open.set(false);
                         self.sender.set(m.accounts.len() - 1);
-                        *self.status.borrow_mut() = "Account connected.".into();
+                        *self.status.borrow_mut() = self
+                            .language
+                            .text("Account connected.", "アカウントに接続しました。")
+                            .into();
                     }
                     Reply::Removed(i) => {
                         m.accounts.remove(i);
@@ -463,13 +514,25 @@ impl Core {
                                 AccountPage::List
                             });
                         self.sender.set(0);
-                        *self.status.borrow_mut() =
-                            "Account removed. Messages on the server are unchanged.".into();
+                        *self.status.borrow_mut() = self
+                            .language
+                            .text(
+                                "Account removed. Messages on the server are unchanged.",
+                                "アカウントを削除しました。サーバー上のメールは残っています。",
+                            )
+                            .into();
                     }
                     Reply::Synced(i, messages) => {
                         *self.status.borrow_mut() = match m.merge(i, messages) {
-                            Ok(n) => format!("{} — {n} messages received", m.account_label(i)),
-                            Err(e) => e.label().into(),
+                            Ok(n) => match self.language {
+                                Language::English => {
+                                    format!("{} — {n} messages received", m.account_label(i))
+                                }
+                                Language::Japanese => {
+                                    format!("{} のメールを{n}件受信しました", m.account_label(i))
+                                }
+                            },
+                            Err(e) => e.label(self.language).into(),
                         };
                     }
                     Reply::Sent(i, d) => {
@@ -482,7 +545,7 @@ impl Core {
                                 account: i,
                                 subject: d.subject,
                                 snippet: d.body.chars().take(160).collect(),
-                                time: "Sent".into(),
+                                time: self.language.text("Sent", "送信済み").into(),
                                 unread: false,
                                 flagged: false,
                                 folder: Folder::Sent,
@@ -490,7 +553,7 @@ impl Core {
                                     sender: email.clone(),
                                     address: email,
                                     recipient: d.to,
-                                    date: "Sent".into(),
+                                    date: self.language.text("Sent", "送信済み").into(),
                                     body: d.body,
                                 }],
                                 attachment: None,
@@ -503,7 +566,13 @@ impl Core {
                         self.draft.subject.set_value("");
                         self.draft.body.set_value("");
                         m.page = Page::List;
-                        *self.status.borrow_mut() = "Message accepted by the mail server.".into();
+                        *self.status.borrow_mut() = self
+                            .language
+                            .text(
+                                "Message accepted by the mail server.",
+                                "サーバーがメールを受け付けました。",
+                            )
+                            .into();
                     }
                 }
             }
@@ -549,10 +618,17 @@ impl Core {
             .on_click(move || pending.set(Some(action)))
     }
     fn new_message_button(&self, compact: bool) -> Button {
-        self.button(if compact { "New" } else { "New Message" }, Action::New)
-            .accessibility_label("New Message")
-            .leading_symbol(SymbolName::Pencil)
-            .style(ButtonStyle::Standard)
+        self.button(
+            if compact {
+                self.language.text("New", "新規")
+            } else {
+                self.language.text("New Message", "新規メール")
+            },
+            Action::New,
+        )
+        .accessibility_label(self.language.text("New Message", "新規メール"))
+        .leading_symbol(SymbolName::Pencil)
+        .style(ButtonStyle::Standard)
     }
     fn icon(&self, symbol: SymbolName, label: &str, action: Action) -> Button {
         self.button("", action)
@@ -694,7 +770,7 @@ impl Core {
                     }
                     Err(e) => {
                         if self.form.feedback.borrow().is_empty() {
-                            *self.form.feedback.borrow_mut() = e.label().into();
+                            *self.form.feedback.borrow_mut() = e.label(self.language).into();
                         }
                     }
                 }
@@ -725,7 +801,7 @@ impl Core {
                     };
                     if crate::mime::recipients(&d.to).is_err() {
                         self.draft.recipient_checked.set(true);
-                        *self.status.borrow_mut() = Error::Invalid.label().into();
+                        *self.status.borrow_mut() = Error::Invalid.label(self.language).into();
                         return;
                     }
                     self.save_draft();
@@ -819,7 +895,13 @@ impl Core {
                 self.save_draft();
                 m.page = m.previous_page;
                 if self.worker.borrow().is_none() && self.flag_error.get().is_none() {
-                    *self.status.borrow_mut() = "Draft saved for this session.".into();
+                    *self.status.borrow_mut() = self
+                        .language
+                        .text(
+                            "Draft saved for this session.",
+                            "このセッションの下書きに保存しました。",
+                        )
+                        .into();
                 }
             }
             Action::Reply | Action::Forward => {
@@ -916,36 +998,43 @@ impl Core {
 }
 impl MailView {
     pub fn new() -> Self {
+        let language = Language::current();
         #[cfg(test)]
         let model = Model::sample();
         #[cfg(not(test))]
         let model = Model::empty();
         #[cfg(all(target_os = "linux", not(test)))]
         if std::env::var("MOCHIOS_PREVIEW_MAIL_DEMO").as_deref() == Ok("1") {
-            return Self::with_model(Model::preview(), true);
+            return Self::with_model(Model::preview(), true, language);
         }
-        let view = Self::with_model(model, false);
+        let view = Self::with_model(model, false, language);
         #[cfg(not(test))]
         view.core.start(Job::Load);
         view
     }
-    fn with_model(model: Model, preview: bool) -> Self {
+    fn with_model(model: Model, preview: bool, language: Language) -> Self {
         let query = TextFieldInteractionState::new();
         let search = TextField::with_interaction(query.clone())
-            .placeholder("Search mail")
+            .placeholder(language.text("Search mail", "メールを検索"))
             .leading_symbol(SymbolName::Search);
         let view = Self {
             core: Rc::new(Core {
+                language,
                 model: RefCell::new(model),
                 preview: Cell::new(preview),
-                form: AccountForm::new(),
+                form: AccountForm::new(language),
                 worker: RefCell::new(None),
                 sending: Cell::new(false),
                 active_flag: RefCell::new(None),
                 flag_queue: RefCell::new(VecDeque::new()),
                 flag_error: Cell::new(None),
                 status: RefCell::new(if preview {
-                    "Preview · Sample messages. No email is sent.".into()
+                    language
+                        .text(
+                            "Preview · Sample messages. No email is sent.",
+                            "プレビュー用のサンプルです。メールは送信されません。",
+                        )
+                        .into()
                 } else {
                     String::new()
                 }),
@@ -968,11 +1057,15 @@ impl MailView {
                 drafts: RefCell::new(BTreeMap::new()),
                 active_draft: Cell::new(None),
                 next_draft: Cell::new(1),
-                draft: Draft::new(),
+                draft: Draft::new(language),
             }),
         };
         view
     }
+    pub fn title(&self) -> &'static str {
+        self.core.language.text("Mail", "メール")
+    }
+
     fn account_bounds(b: Rect) -> Rect {
         rect(
             b.origin.x + ((b.size.width - 560.0) / 2.0).max(0.0),
@@ -994,7 +1087,7 @@ impl MailView {
         let m = self.core.model.borrow();
         let mut buttons = vec![(
             rect(b.origin.x + w - 88.0, b.origin.y + 20.0, 64.0, 28.0),
-            "Done".into(),
+            self.core.language.text("Done", "完了").into(),
             Action::CloseAccounts,
         )];
         if f.page.get() != AccountPage::List
@@ -1003,7 +1096,7 @@ impl MailView {
         {
             buttons.push((
                 rect(b.origin.x + 24.0, b.origin.y + 20.0, 72.0, 28.0),
-                "Back".into(),
+                self.core.language.text("Back", "戻る").into(),
                 Action::AccountBack,
             ));
         }
@@ -1028,15 +1121,28 @@ impl MailView {
                         144.0,
                         30.0,
                     ),
-                    "Add Account…".into(),
+                    self.core
+                        .language
+                        .text("Add Account…", "アカウントを追加…")
+                        .into(),
                     Action::ChooseProvider,
                 ));
             }
             AccountPage::Choose => {
                 for (i, (label, kind)) in [
                     ("Gmail", 0),
-                    ("Other Account · IMAP", 1),
-                    ("Other Account · POP3", 2),
+                    (
+                        self.core
+                            .language
+                            .text("Other Account · IMAP", "その他のアカウント（IMAP）"),
+                        1,
+                    ),
+                    (
+                        self.core
+                            .language
+                            .text("Other Account · POP3", "その他のアカウント（POP3）"),
+                        2,
+                    ),
                 ]
                 .into_iter()
                 .enumerate()
@@ -1057,9 +1163,11 @@ impl MailView {
                 buttons.push((
                     rect(b.origin.x + 24.0, b.origin.y + 348.0, 180.0, 28.0),
                     if f.advanced.get() {
-                        "Hide Advanced Settings"
+                        self.core
+                            .language
+                            .text("Hide Advanced Settings", "詳細設定を隠す")
                     } else {
-                        "Advanced Settings…"
+                        self.core.language.text("Advanced Settings…", "詳細設定…")
                     }
                     .into(),
                     Action::Advanced,
@@ -1107,9 +1215,9 @@ impl MailView {
                         32.0,
                     ),
                     if self.core.worker.borrow().is_some() {
-                        "Connecting…"
+                        self.core.language.text("Connecting…", "接続しています…")
                     } else {
-                        "Connect"
+                        self.core.language.text("Connect", "接続")
                     }
                     .into(),
                     Action::AddAccount,
@@ -1119,7 +1227,10 @@ impl MailView {
                 if m.accounts.get(i).is_some() {
                     buttons.push((
                         rect(b.origin.x + 24.0, b.origin.y + 346.0, 152.0, 30.0),
-                        "Remove Account…".into(),
+                        self.core
+                            .language
+                            .text("Remove Account…", "アカウントを削除…")
+                            .into(),
                         Action::ConfirmRemove(i),
                     ));
                 }
@@ -1127,12 +1238,15 @@ impl MailView {
             AccountPage::Remove(i) => {
                 buttons.push((
                     rect(b.origin.x + 24.0, b.origin.y + 270.0, 96.0, 32.0),
-                    "Cancel".into(),
+                    self.core.language.text("Cancel", "キャンセル").into(),
                     Action::AccountBack,
                 ));
                 buttons.push((
                     rect(b.origin.x + w - 176.0, b.origin.y + 270.0, 152.0, 32.0),
-                    "Remove Account".into(),
+                    self.core
+                        .language
+                        .text("Remove Account", "アカウントを削除")
+                        .into(),
                     Action::RemoveAccount(i),
                 ));
             }
@@ -1194,32 +1308,70 @@ impl MailView {
         let m = self.core.model.borrow();
         let mut scope = AccessibilityNode::new(AccessibilityRole::Dialog, b);
         scope.focus_scope = true;
-        scope.label = Some("Mail Accounts".into());
+        scope.label = Some(
+            self.core
+                .language
+                .text("Mail Accounts", "メールアカウント")
+                .into(),
+        );
         c.record_accessibility(scope);
         let (title, subtitle) = match f.page.get() {
             AccountPage::List => (
-                "Mail Accounts".to_owned(),
-                "Manage the accounts you use with Mail.",
+                self.core
+                    .language
+                    .text("Mail Accounts", "メールアカウント")
+                    .to_owned(),
+                self.core.language.text(
+                    "Manage the accounts you use with Mail.",
+                    "Mail で使うアカウントを管理します。",
+                ),
             ),
             AccountPage::Choose => (
-                "Add an Account".into(),
-                "Choose your email service to get started.",
+                self.core
+                    .language
+                    .text("Add an Account", "アカウントを追加")
+                    .into(),
+                self.core.language.text(
+                    "Choose your email service to get started.",
+                    "利用しているメールサービスを選んでください。",
+                ),
             ),
             AccountPage::Details => (
-                format!("Connect {}", f.provider.get().title()),
+                match self.core.language {
+                    Language::English => format!("Connect {}", f.provider.get().title()),
+                    Language::Japanese => format!("{} に接続", f.provider.get().title()),
+                },
                 if f.provider.get() == Provider::Gmail {
-                    "Enter your email address and Google app password."
+                    self.core.language.text(
+                        "Enter your email address and Google app password.",
+                        "メールアドレスと Google のアプリパスワードを入力してください。",
+                    )
                 } else {
-                    "Use the server settings from your email provider."
+                    self.core.language.text(
+                        "Use the server settings from your email provider.",
+                        "メールサービスが案内するサーバー設定を使ってください。",
+                    )
                 },
             ),
             AccountPage::Manage(_) => (
-                "Account Details".into(),
-                "Connection settings are stored in Keychain.",
+                self.core
+                    .language
+                    .text("Account Details", "アカウントの詳細")
+                    .into(),
+                self.core.language.text(
+                    "Connection settings are stored in Keychain.",
+                    "接続設定はキーチェーンに保存されます。",
+                ),
             ),
             AccountPage::Remove(_) => (
-                "Remove this account?".into(),
-                "Messages on the server will not be deleted.",
+                self.core
+                    .language
+                    .text("Remove this account?", "このアカウントを削除しますか？")
+                    .into(),
+                self.core.language.text(
+                    "Messages on the server will not be deleted.",
+                    "サーバー上のメールは削除されません。",
+                ),
             ),
         };
         Text::styled(title, TextRole::TitleSmall).paint(
@@ -1244,38 +1396,47 @@ impl MailView {
             );
         match f.page.get() {
             AccountPage::Choose => {
-                Text::caption("Gmail uses an app password. Google sign-in is not available yet.")
-                    .color(c.theme.colors.text_secondary)
-                    .paint(
-                        rect(
-                            b.origin.x + 24.0,
-                            b.origin.y + 382.0,
-                            b.size.width - 48.0,
-                            52.0,
-                        ),
-                        c,
-                    );
+                Text::caption(self.core.language.text(
+                    "Gmail uses an app password. Google sign-in is not available yet.",
+                    "Gmail にはアプリパスワードが必要です。Google でのログインには未対応です。",
+                ))
+                .color(c.theme.colors.text_secondary)
+                .paint(
+                    rect(
+                        b.origin.x + 24.0,
+                        b.origin.y + 382.0,
+                        b.size.width - 48.0,
+                        52.0,
+                    ),
+                    c,
+                );
             }
             AccountPage::Details => {
                 f.paint(b, c);
-                Text::caption("Your password is saved securely in Keychain.")
-                    .color(c.theme.colors.text_secondary)
-                    .paint(
-                        rect(
-                            b.origin.x + 24.0,
-                            b.origin.y + f.submit_y() + 46.0,
-                            b.size.width - 48.0,
-                            28.0,
-                        ),
-                        c,
-                    );
+                Text::caption(self.core.language.text(
+                    "Your password is saved securely in Keychain.",
+                    "パスワードはキーチェーンに安全に保存されます。",
+                ))
+                .color(c.theme.colors.text_secondary)
+                .paint(
+                    rect(
+                        b.origin.x + 24.0,
+                        b.origin.y + f.submit_y() + 46.0,
+                        b.size.width - 48.0,
+                        28.0,
+                    ),
+                    c,
+                );
             }
             AccountPage::Manage(i) => {
                 if let Some(a) = m.accounts.get(i) {
                     for (n, (label, value)) in [
-                        ("Email", a.config.email.clone()),
                         (
-                            "Incoming",
+                            self.core.language.text("Email", "メールアドレス"),
+                            a.config.email.clone(),
+                        ),
+                        (
+                            self.core.language.text("Incoming", "受信サーバー"),
                             format!(
                                 "{}:{} · {:?}",
                                 a.config.incoming_host,
@@ -1284,7 +1445,7 @@ impl MailView {
                             ),
                         ),
                         (
-                            "Outgoing",
+                            self.core.language.text("Outgoing", "送信サーバー"),
                             format!(
                                 "{}:{} · {:?}",
                                 a.config.smtp_host,
@@ -1334,9 +1495,10 @@ impl MailView {
                         ),
                         c,
                     );
-                    Text::caption(
+                    Text::caption(self.core.language.text(
                         "This removes its saved credentials and downloaded messages from Mail.",
-                    )
+                        "保存した認証情報と取り込んだメールを、このアプリから削除します。",
+                    ))
                     .color(c.theme.colors.text_secondary)
                     .paint(
                         rect(
@@ -1412,7 +1574,7 @@ impl MailView {
     }
     fn folder_panel(&self, b: Rect, c: &mut PaintContext<'_>) {
         Surface::sidebar().paint(b, c);
-        Text::label("Mailboxes")
+        Text::label(self.core.language.text("Mailboxes", "メールボックス"))
             .color(c.theme.colors.text_secondary)
             .paint(
                 rect(
@@ -1425,7 +1587,11 @@ impl MailView {
             );
         if self.core.model.borrow().folders_open {
             self.core
-                .icon(SymbolName::X, "Close", Action::CloseFolders)
+                .icon(
+                    SymbolName::X,
+                    self.core.language.text("Close", "閉じる"),
+                    Action::CloseFolders,
+                )
                 .paint(
                     rect(
                         b.origin.x + b.size.width - 40.0,
@@ -1444,9 +1610,19 @@ impl MailView {
     fn action_toolbar(&self, l: &Layout) -> ActionToolbar<Action> {
         let compact_reader = l.width == Width::Compact && l.reader.is_some();
         let navigation = if compact_reader {
-            (SymbolName::ChevronLeft, "Back to Messages", Action::Back)
+            (
+                SymbolName::ChevronLeft,
+                self.core
+                    .language
+                    .text("Back to Messages", "メール一覧に戻る"),
+                Action::Back,
+            )
         } else {
-            (SymbolName::List, "Mailboxes", Action::Folders)
+            (
+                SymbolName::List,
+                self.core.language.text("Mailboxes", "メールボックス"),
+                Action::Folders,
+            )
         };
         let mut toolbar = ActionToolbar::new(self.core.toolbar.clone())
             .context_key(
@@ -1464,7 +1640,11 @@ impl MailView {
             toolbar = toolbar.leading(
                 Action::Refresh,
                 self.core
-                    .icon(SymbolName::Refresh, "Get Mail", Action::Refresh)
+                    .icon(
+                        SymbolName::Refresh,
+                        self.core.language.text("Get Mail", "受信"),
+                        Action::Refresh,
+                    )
                     .enabled(self.core.worker.borrow().is_none()),
             );
             if l.width != Width::Compact {
@@ -1474,10 +1654,26 @@ impl MailView {
         if l.reader.is_some() {
             let active = self.core.model.borrow().selected.is_some();
             for (symbol, label, action) in [
-                (SymbolName::ArrowBackward, "Reply", Action::Reply),
-                (SymbolName::ArrowForward, "Forward", Action::Forward),
-                (SymbolName::Trash, "Move to Trash", Action::Delete),
-                (SymbolName::More, "More", Action::Details),
+                (
+                    SymbolName::ArrowBackward,
+                    self.core.language.text("Reply", "返信"),
+                    Action::Reply,
+                ),
+                (
+                    SymbolName::ArrowForward,
+                    self.core.language.text("Forward", "転送"),
+                    Action::Forward,
+                ),
+                (
+                    SymbolName::Trash,
+                    self.core.language.text("Move to Trash", "ゴミ箱に移動"),
+                    Action::Delete,
+                ),
+                (
+                    SymbolName::More,
+                    self.core.language.text("More", "その他"),
+                    Action::Details,
+                ),
             ] {
                 toolbar = toolbar.trailing(
                     action,
@@ -1487,8 +1683,11 @@ impl MailView {
             if compact_reader {
                 toolbar = toolbar.trailing(
                     Action::New,
-                    self.core
-                        .icon(SymbolName::Pencil, "New Message", Action::New),
+                    self.core.icon(
+                        SymbolName::Pencil,
+                        self.core.language.text("New Message", "新規メール"),
+                        Action::New,
+                    ),
                 );
             }
         }
@@ -1496,7 +1695,10 @@ impl MailView {
             toolbar = toolbar.trailing(
                 Action::Accounts,
                 self.core
-                    .button("Accounts", Action::Accounts)
+                    .button(
+                        self.core.language.text("Accounts", "アカウント"),
+                        Action::Accounts,
+                    )
                     .enabled(self.core.worker.borrow().is_none()),
             );
         }
@@ -1525,10 +1727,15 @@ impl MailView {
         } else {
             self.core.ids().len()
         };
-        let summary = if m.mailbox.folder == Folder::Inbox {
-            format!("{count} messages · {} unread", m.unread(m.mailbox.account))
-        } else {
-            format!("{count} messages")
+        let summary = match (self.core.language, m.mailbox.folder) {
+            (Language::English, Folder::Inbox) => {
+                format!("{count} messages · {} unread", m.unread(m.mailbox.account))
+            }
+            (Language::English, _) => format!("{count} messages"),
+            (Language::Japanese, Folder::Inbox) => {
+                format!("{count}件（未読{}件）", m.unread(m.mailbox.account))
+            }
+            (Language::Japanese, _) => format!("{count}件"),
         };
         let compact = l.width == Width::Compact;
         let header = VStack::new()
@@ -1536,7 +1743,7 @@ impl MailView {
             .gap(StackGap::ExtraSmall)
             .child(
                 Text::styled(
-                    m.mailbox.folder.label(),
+                    m.mailbox.folder.label(self.core.language),
                     if compact {
                         TextRole::TitleLarge
                     } else {
@@ -1571,16 +1778,29 @@ impl MailView {
     }
     fn close_draft_button(&self) -> Button {
         self.core
-            .button("Save & Close", Action::SaveDraft)
+            .button(
+                self.core.language.text("Save & Close", "保存して閉じる"),
+                Action::SaveDraft,
+            )
             .leading_symbol(SymbolName::ChevronLeft)
-            .accessibility_label("Save draft for this session and close")
+            .accessibility_label(self.core.language.text(
+                "Save draft for this session and close",
+                "このセッションの下書きに保存して閉じる",
+            ))
             .enabled(!self.core.sending.get())
     }
     fn send_button(&self) -> Button {
         let sending = self.core.sending.get();
         let button = self
             .core
-            .button(if sending { "Sending…" } else { "Send" }, Action::Send)
+            .button(
+                if sending {
+                    self.core.language.text("Sending…", "送信しています…")
+                } else {
+                    self.core.language.text("Send", "送信")
+                },
+                Action::Send,
+            )
             .style(ButtonStyle::Accent)
             .enabled(
                 !self.core.preview.get()
@@ -1600,11 +1820,15 @@ impl MailView {
             .gap(StackGap::Small)
             .child(self.close_draft_button().toolbar())
             .child(
-                Text::label(if width >= 440.0 { "New Message" } else { "" })
-                    .single_line(true)
-                    .alignment(TextAlignment::Center)
-                    .layout()
-                    .flex_grow(1.0),
+                Text::label(if width >= 440.0 {
+                    self.core.language.text("New Message", "新規メール")
+                } else {
+                    ""
+                })
+                .single_line(true)
+                .alignment(TextAlignment::Center)
+                .layout()
+                .flex_grow(1.0),
             )
             .child(self.send_button().toolbar())
     }
@@ -1613,9 +1837,9 @@ impl MailView {
         Surface::pane().paint(b, c);
         Toolbar::new(self.composer_header(b.size.width)).paint(frames.toolbar, c);
         for (label, frame) in [
-            ("From", frames.from),
-            ("To", frames.to),
-            ("Subject", frames.subject),
+            (self.core.language.text("From", "差出人"), frames.from),
+            (self.core.language.text("To", "宛先"), frames.to),
+            (self.core.language.text("Subject", "件名"), frames.subject),
         ] {
             self.core.draft.subject_field.label(label).paint(
                 rect(
@@ -1652,9 +1876,15 @@ impl MailView {
         let status = self.core.status.borrow();
         let feedback = if status.is_empty() {
             if self.core.preview.get() {
-                "Preview · Sending is disabled."
+                self.core.language.text(
+                    "Preview · Sending is disabled.",
+                    "プレビューでは送信できません。",
+                )
             } else {
-                "Drafts are kept for this session."
+                self.core.language.text(
+                    "Drafts are kept for this session.",
+                    "下書きはこのセッション中に保持されます。",
+                )
             }
         } else {
             status.as_str()
@@ -1674,7 +1904,10 @@ impl MailView {
                 self.core.worker.borrow().is_none()
                     && !self.core.model.borrow().accounts.is_empty(),
             )
-            .accessibility_label(format!("From: {label}. Choose sending account"))
+            .accessibility_label(match self.core.language {
+                Language::English => format!("From: {label}. Choose sending account"),
+                Language::Japanese => format!("差出人：{label}。送信アカウントを選択"),
+            })
             .content(
                 HStack::new()
                     .alignment(StackAlignment::Center)
@@ -1687,43 +1920,63 @@ impl MailView {
         let m = self.core.model.borrow();
         m.accounts.is_empty() && m.threads.is_empty()
     }
-    fn welcome_button(b: Rect) -> Rect {
+    fn welcome_bounds(b: Rect, theme: &Theme) -> Rect {
+        let margin = theme.spacing.extra_large;
+        let width = (b.size.width - 2.0 * margin)
+            .max(0.0)
+            .min(theme.layout.form_width);
         rect(
-            b.origin.x + (b.size.width - 152.0) / 2.0,
-            b.origin.y + b.size.height / 2.0 + 20.0,
-            152.0,
-            32.0,
+            b.origin.x + (b.size.width - width) * 0.5,
+            b.origin.y,
+            width,
+            b.size.height,
         )
     }
-    fn welcome(&self, b: Rect, c: &mut PaintContext<'_>) {
-        let x = b.origin.x + ((b.size.width - 400.0) / 2.0).max(0.0);
-        let w = b.size.width.min(400.0);
-        let y = b.origin.y + b.size.height / 2.0;
-        Text::styled("Welcome to Mail", TextRole::TitleSmall)
-            .alignment(TextAlignment::Center)
-            .paint(rect(x, y - 76.0, w, 30.0), c);
-        Text::body("Add your email account to read and send messages.")
-            .alignment(TextAlignment::Center)
-            .color(c.theme.colors.text_secondary)
-            .paint(rect(x + 20.0, y - 34.0, w - 40.0, 44.0), c);
-        self.core
-            .button("Add Account…", Action::Accounts)
-            .style(ButtonStyle::Accent)
-            .enabled(self.core.worker.borrow().is_none())
-            .paint(Self::welcome_button(b), c);
-        if !self.core.status.borrow().is_empty() {
-            Text::caption(self.core.status.borrow().clone())
-                .color(c.theme.colors.text_secondary)
-                .paint(
-                    rect(
-                        b.origin.x + 20.0,
-                        b.origin.y + b.size.height - 84.0,
-                        b.size.width - 40.0,
-                        76.0,
-                    ),
-                    c,
-                );
+
+    fn welcome_content(&self) -> VStack {
+        let language = self.core.language;
+        let mut content = VStack::new()
+            .alignment(StackAlignment::Center)
+            .distribution(StackDistribution::Center)
+            .gap(StackGap::Medium)
+            .child(
+                Text::styled(
+                    language.text("Welcome to Mail", "Mail へようこそ"),
+                    TextRole::TitleSmall,
+                )
+                .alignment(TextAlignment::Center),
+            )
+            .child(
+                Text::body(language.text(
+                    "Add your email account to read and send messages.",
+                    "メールを送受信するにはアカウントを追加してください。",
+                ))
+                .tone(TextTone::Secondary)
+                .alignment(TextAlignment::Center),
+            )
+            .child(
+                self.core
+                    .button(
+                        language.text("Add Account…", "アカウントを追加…"),
+                        Action::Accounts,
+                    )
+                    .style(ButtonStyle::Accent)
+                    .enabled(self.core.worker.borrow().is_none()),
+            );
+        let status = self.core.status.borrow();
+        if !status.is_empty() {
+            content = content.child(
+                Text::caption(status.as_str())
+                    .tone(TextTone::Secondary)
+                    .alignment(TextAlignment::Center),
+            );
         }
+        content
+    }
+
+    fn welcome(&self, b: Rect, c: &mut PaintContext<'_>) {
+        self.welcome_content()
+            .paint(Self::welcome_bounds(b, c.theme), c);
     }
 }
 struct ComposeFrames {
@@ -1868,10 +2121,20 @@ impl View for MailView {
                             .alignment(StackAlignment::Center)
                             .distribution(StackDistribution::Center)
                             .gap(StackGap::Small)
-                            .child(Text::label("No Message Selected").tone(TextTone::Secondary))
                             .child(
-                                Text::caption("Choose a message from the list.")
-                                    .tone(TextTone::Secondary),
+                                Text::label(
+                                    self.core
+                                        .language
+                                        .text("No Message Selected", "メールが選択されていません"),
+                                )
+                                .tone(TextTone::Secondary),
+                            )
+                            .child(
+                                Text::caption(self.core.language.text(
+                                    "Choose a message from the list.",
+                                    "一覧からメールを選んでください。",
+                                ))
+                                .tone(TextTone::Secondary),
                             )
                             .paint(reader, c);
                     }
@@ -1900,7 +2163,12 @@ impl View for MailView {
             );
             let mut scope = AccessibilityNode::new(AccessibilityRole::Dialog, panel);
             scope.focus_scope = true;
-            scope.label = Some("Mailboxes".into());
+            scope.label = Some(
+                self.core
+                    .language
+                    .text("Mailboxes", "メールボックス")
+                    .into(),
+            );
             c.record_accessibility(scope);
             self.folder_panel(panel, c);
             line(
@@ -1943,12 +2211,8 @@ impl View for MailView {
             return self.account_event(b, event, c);
         }
         if self.needs_account() {
-            let result = self
-                .core
-                .button("Add Account…", Action::Accounts)
-                .style(ButtonStyle::Accent)
-                .enabled(self.core.worker.borrow().is_none())
-                .handle_event(Self::welcome_button(b), event, c);
+            let bounds = Self::welcome_bounds(b, c.theme());
+            let result = self.welcome_content().handle_event(bounds, event, c);
             if let Some(action) = self.core.pending.take() {
                 self.core.apply(action, false);
                 c.request_redraw_in(b);
@@ -2216,7 +2480,7 @@ impl MailView {
             items: vec![
                 ContextMenuItem {
                     command_id: 1,
-                    label: "Archive".into(),
+                    label: self.core.language.text("Archive", "アーカイブ").into(),
                     enabled: t.folder != Folder::Archive,
                     checked: false,
                     destructive: false,
@@ -2225,9 +2489,9 @@ impl MailView {
                 ContextMenuItem {
                     command_id: 2,
                     label: if t.flagged {
-                        "Remove Flag"
+                        self.core.language.text("Remove Flag", "フラグを外す")
                     } else {
-                        "Flag Message"
+                        self.core.language.text("Flag Message", "フラグを付ける")
                     }
                     .into(),
                     enabled: m.imap_identity(t.id).is_none_or(|(a, key)| {
@@ -2240,9 +2504,9 @@ impl MailView {
                 ContextMenuItem {
                     command_id: 3,
                     label: if t.unread {
-                        "Mark as Read"
+                        self.core.language.text("Mark as Read", "既読にする")
                     } else {
-                        "Mark as Unread"
+                        self.core.language.text("Mark as Unread", "未読にする")
                     }
                     .into(),
                     enabled: m
@@ -2260,7 +2524,11 @@ impl MailView {
         if self.core.model.borrow().folders_open {
             r = r.merge(
                 self.core
-                    .icon(SymbolName::X, "Close", Action::CloseFolders)
+                    .icon(
+                        SymbolName::X,
+                        self.core.language.text("Close", "閉じる"),
+                        Action::CloseFolders,
+                    )
                     .handle_event(
                         rect(
                             b.origin.x + b.size.width - 40.0,
@@ -2348,7 +2616,13 @@ impl Contents {
         let mut stack = VStack::new()
             .alignment(StackAlignment::Stretch)
             .gap(StackGap::ExtraSmall);
-        let mut accounts = vec![(None, "All Accounts".to_owned())];
+        let mut accounts = vec![(
+            None,
+            self.core
+                .language
+                .text("All Accounts", "すべてのアカウント")
+                .to_owned(),
+        )];
         #[cfg(test)]
         if m.accounts.is_empty() {
             accounts.extend(
@@ -2407,15 +2681,16 @@ impl Contents {
                     Folder::Drafts => self.core.drafts.borrow().len(),
                     _ => 0,
                 };
-                let row = SidebarItem::with_interaction(interaction, folder.label())
-                    .symbol(symbol)
-                    .selected(m.mailbox == mailbox)
-                    .trailing(if count > 0 {
-                        count.to_string()
-                    } else {
-                        String::new()
-                    })
-                    .on_select(move || pending.set(Some(action)));
+                let row =
+                    SidebarItem::with_interaction(interaction, folder.label(self.core.language))
+                        .symbol(symbol)
+                        .selected(m.mailbox == mailbox)
+                        .trailing(if count > 0 {
+                            count.to_string()
+                        } else {
+                            String::new()
+                        })
+                        .on_select(move || pending.set(Some(action)));
                 stack = stack.child(
                     Padding::symmetric(theme.spacing.small, 0.0)
                         .content(row)
@@ -2434,10 +2709,18 @@ impl Contents {
         let Some(t) = m.selected.and_then(|id| m.thread(id)) else {
             return Padding::all(theme.spacing.extra_large).content(
                 stack
-                    .child(Text::styled("No Message Selected", TextRole::TitleSmall))
+                    .child(Text::styled(
+                        self.core
+                            .language
+                            .text("No Message Selected", "メールが選択されていません"),
+                        TextRole::TitleSmall,
+                    ))
                     .child(
-                        Text::body("Select a message to read it here.")
-                            .color(theme.colors.text_secondary),
+                        Text::body(self.core.language.text(
+                            "Select a message to read it here.",
+                            "ここに表示するメールを選んでください。",
+                        ))
+                        .color(theme.colors.text_secondary),
                     ),
             );
         };
@@ -2451,9 +2734,11 @@ impl Contents {
                         &message.sender,
                         &message.date,
                         if expanded {
-                            "Close"
+                            self.core.language.text("Close", "閉じる")
                         } else {
-                            "Show Earlier Message"
+                            self.core
+                                .language
+                                .text("Show Earlier Message", "以前のメールを表示")
                         }
                     ),
                     Action::Expand(t.id, n),
@@ -2475,8 +2760,15 @@ impl Contents {
                         .child(Text::caption(&message.date).color(theme.colors.text_secondary)),
                 )
                 .child(
-                    Text::caption(format!("{}\nTo: {}", message.address, message.recipient))
-                        .color(theme.colors.text_secondary),
+                    Text::caption(match self.core.language {
+                        Language::English => {
+                            format!("{}\nTo: {}", message.address, message.recipient)
+                        }
+                        Language::Japanese => {
+                            format!("{}\n宛先：{}", message.address, message.recipient)
+                        }
+                    })
+                    .color(theme.colors.text_secondary),
                 )
                 .child(Divider::new())
                 .child(Text::body(&message.body));
@@ -2491,8 +2783,11 @@ impl Contents {
                         .child(Text::caption(name).layout().flex_grow(1.0)),
                 )
                 .child(
-                    Text::caption("Attachment opening and saving are not yet available.")
-                        .color(theme.colors.text_secondary),
+                    Text::caption(self.core.language.text(
+                        "Attachment opening and saving are not yet available.",
+                        "添付ファイルを開いたり保存したりする操作には未対応です。",
+                    ))
+                    .color(theme.colors.text_secondary),
                 );
         }
         // A readable line length on large displays, without enclosing the message in a card.
@@ -2514,7 +2809,11 @@ impl Contents {
             "{sender}, {}, {}{}",
             t.subject,
             t.time,
-            if t.unread { ", unread" } else { "" }
+            if t.unread {
+                self.core.language.text(", unread", "、未読")
+            } else {
+                ""
+            }
         );
         let interaction = self
             .core
@@ -2592,13 +2891,16 @@ impl Contents {
         if m.mailbox.folder == Folder::Drafts {
             let drafts = self.core.drafts.borrow();
             if drafts.is_empty() {
-                return empty_message_list("No Drafts", theme);
+                return empty_message_list(
+                    self.core.language.text("No Drafts", "下書きはありません"),
+                    theme,
+                );
             }
             let mut list = List::new();
             for (id, draft) in drafts.iter().rev() {
                 let id = *id;
                 let title = if draft.subject.is_empty() {
-                    "(No Subject)"
+                    self.core.language.text("(No Subject)", "（件名なし）")
                 } else {
                     &draft.subject
                 };
@@ -2613,7 +2915,7 @@ impl Contents {
                 list = list.row(
                     ListRow::with_interaction(interaction, title)
                         .subtitle(if draft.to.is_empty() {
-                            "No recipient"
+                            self.core.language.text("No recipient", "宛先なし")
                         } else {
                             &draft.to
                         })
@@ -2627,9 +2929,11 @@ impl Contents {
         if ids.is_empty() {
             return empty_message_list(
                 if self.core.query.value().is_empty() {
-                    "No Messages"
+                    self.core.language.text("No Messages", "メールはありません")
                 } else {
-                    "No Matching Messages"
+                    self.core
+                        .language
+                        .text("No Matching Messages", "一致するメールがありません")
                 },
                 theme,
             );
@@ -2715,7 +3019,7 @@ mod tests {
     impl Fixture {
         fn new(width: f32) -> Self {
             Self {
-                view: MailView::new(),
+                view: MailView::with_model(Model::sample(), false, Language::English),
                 bounds: Cell::new(Rect::new(0.0, 0.0, width, 640.0)),
             }
         }
@@ -3415,14 +3719,122 @@ mod tests {
             assert!(f.view.core.form.page.get() == AccountPage::Manage(1));
         }
     }
+    fn interface_frame(f: &Fixture, theme: &Theme) -> (DisplayList, Vec<AccessibilityNode>) {
+        let mut text = TextMeasurer::new();
+        let mut display = DisplayList::new();
+        let mut nodes = Vec::new();
+        f.view.paint(
+            f.bounds.get(),
+            &mut PaintContext::new(&mut display, theme, &theme.typography, &mut text)
+                .with_viewport_bounds(f.bounds.get())
+                .with_accessibility_nodes(&mut nodes),
+        );
+        (display, nodes)
+    }
+
+    #[test]
+    fn welcome_and_account_setup_follow_the_interface_language() {
+        for (language, title, action, setup, address, invalid) in [
+            (
+                Language::English,
+                "Welcome to Mail",
+                "Add Account…",
+                "Add an Account",
+                "Email address",
+                "Enter a valid email address.",
+            ),
+            (
+                Language::Japanese,
+                "Mail へようこそ",
+                "アカウントを追加…",
+                "アカウントを追加",
+                "メールアドレス",
+                "有効なメールアドレスを入力してください。",
+            ),
+        ] {
+            for mode in [Theme::MATERIAL_LIGHT, Theme::MATERIAL_DARK] {
+                for width in [320.0, 640.0, 1080.0] {
+                    let f = Fixture {
+                        view: MailView::with_model(Model::empty(), false, language),
+                        bounds: Cell::new(Rect::new(0.0, 0.0, width, 440.0)),
+                    };
+                    let mut theme = mode;
+                    for role in [
+                        &mut theme.typography.title_small,
+                        &mut theme.typography.body,
+                        &mut theme.typography.label,
+                        &mut theme.typography.caption,
+                    ] {
+                        role.size *= 1.75;
+                        role.line_height *= 1.75;
+                    }
+                    let (draw, nodes) = interface_frame(&f, &theme);
+                    let has_text = |display: &DisplayList, value: &str| {
+                        display.commands().iter().any(|draw|
+                        matches!(draw, DrawCommand::DrawText { command } if command.text == value))
+                    };
+                    assert!(has_text(&draw, title));
+                    let button = nodes
+                        .iter()
+                        .find(|node| {
+                            node.role == AccessibilityRole::Button
+                                && node.label.as_deref() == Some(action)
+                        })
+                        .unwrap()
+                        .bounds;
+                    assert!(button.size.width > 0.0 && button.size.height > 0.0);
+                    assert!(f.bounds.get().intersection(button) == Some(button));
+                    let mut text = TextMeasurer::new();
+                    let mut context = EventContext::new(&theme, &theme.typography, &mut text);
+                    let position = Point::new(
+                        button.origin.x + button.size.width * 0.5,
+                        button.origin.y + button.size.height * 0.5,
+                    );
+                    for event in [
+                        ViewEvent::PointerPressed {
+                            position,
+                            button: PointerButton::Primary,
+                        },
+                        ViewEvent::PointerReleased {
+                            position,
+                            button: PointerButton::Primary,
+                        },
+                    ] {
+                        f.view.handle_event(f.bounds.get(), &event, &mut context);
+                    }
+                    assert!(f.view.core.form.page.get() == AccountPage::Choose);
+                    let (draw, _) = interface_frame(&f, &theme);
+                    assert!(has_text(&draw, setup));
+                    f.view.core.form.preset(0);
+                    let (draw, _) = interface_frame(&f, &theme);
+                    assert!(has_text(&draw, address));
+                    assert!(f.view.core.form.credential().is_err());
+                    assert_eq!(f.view.core.form.feedback.borrow().as_str(), invalid);
+                    assert!(f.view.core.worker.borrow().is_none());
+                }
+            }
+        }
+    }
+
     #[test]
     fn empty_mailbox_has_a_direct_add_account_action() {
         let f = Fixture::new(360.0);
         *f.view.core.model.borrow_mut() = Model::empty();
         f.view.core.accounts_loaded.set(true);
-        f.paint();
-        let button = MailView::welcome_button(f.bounds.get());
-        f.click(Point::new(button.origin.x + 40.0, button.origin.y + 16.0));
+        let theme = Theme::MATERIAL_LIGHT;
+        let (_, nodes) = interface_frame(&f, &theme);
+        let button = nodes
+            .iter()
+            .find(|node| {
+                node.role == AccessibilityRole::Button
+                    && node.label.as_deref() == Some("Add Account…")
+            })
+            .unwrap()
+            .bounds;
+        f.click(Point::new(
+            button.origin.x + button.size.width * 0.5,
+            button.origin.y + button.size.height * 0.5,
+        ));
         assert!(f.view.core.form.open.get());
         assert!(f.view.core.form.page.get() == AccountPage::Choose);
     }
@@ -3455,7 +3867,7 @@ mod tests {
     #[test]
     fn linux_preview_opens_mail_without_keychain_or_account_login() {
         let f = Fixture {
-            view: MailView::with_model(Model::preview(), true),
+            view: MailView::with_model(Model::preview(), true, Language::English),
             bounds: Cell::new(Rect::new(0.0, 0.0, 360.0, 640.0)),
         };
         assert!(!f.view.needs_account());

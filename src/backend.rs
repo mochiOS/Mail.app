@@ -1,6 +1,9 @@
 //! All blocking network/Keychain operations execute on a worker, never in paint.
 use crate::{protocol, transport::Connection};
-use appcore::keychain::{ItemId, Keychain, Secret};
+use appcore::{
+    keychain::{ItemId, Keychain, Secret},
+    localization::Language,
+};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -26,48 +29,48 @@ pub enum Error {
     FlagNotPermanent,
 }
 impl Error {
-    pub fn label(self) -> &'static str {
+    pub fn label(self, language: Language) -> &'static str {
         match self {
             Self::Invalid => {
-                "Check your settings. Enter recipient email addresses separated by commas."
+                language.text("Check your settings. Enter recipient email addresses separated by commas.", "宛先と設定を確認してください。複数のアドレスはカンマで区切ります。")
             }
             Self::Network => {
-                "Could not reach the server. Check the server address, port and network connection."
+                language.text("Could not reach the server. Check the server address, port and network connection.", "サーバーに接続できません。アドレス、ポート、ネットワーク接続を確認してください。")
             }
             Self::Tls => {
-                "Could not establish a secure connection. Check the certificate, system date and TLS 1.3 support."
+                language.text("Could not establish a secure connection. Check the certificate, system date and TLS 1.3 support.", "安全な接続を確立できません。証明書、システムの日付、TLS 1.3 対応を確認してください。")
             }
-            Self::Protocol => "The mail server returned an unsupported response.",
-            Self::Rejected => "The server declined this operation. Check the account settings.",
+            Self::Protocol => language.text("The mail server returned an unsupported response.", "メールサーバーから未対応の応答が返されました。"),
+            Self::Rejected => language.text("The server declined this operation. Check the account settings.", "サーバーが操作を拒否しました。アカウント設定を確認してください。"),
             Self::Authentication => {
-                "Sign-in failed. Check the username and password. Gmail requires an app password."
+                language.text("Sign-in failed. Check the username and password. Gmail requires an app password.", "ログインできません。ユーザー名とパスワードを確認してください。Gmail にはアプリパスワードが必要です。")
             }
             Self::Limit => {
-                "Mail exceeds the receive limit: 8 MiB per message, 32 MiB per receive, newest 100 messages."
+                language.text("Mail exceeds the receive limit: 8 MiB per message, 32 MiB per receive, newest 100 messages.", "メールが受信上限を超えています。1通あたり8 MiB、1回の受信で32 MiB、最新100通までです。")
             }
-            Self::Message => "This message could not be decoded.",
-            Self::Keychain => "Keychain is unavailable or locked. Unlock it, then try again.",
+            Self::Message => language.text("This message could not be decoded.", "このメールを読み取れませんでした。"),
+            Self::Keychain => language.text("Keychain is unavailable or locked. Unlock it, then try again.", "キーチェーンを利用できないか、ロックされています。ロックを解除してやり直してください。"),
             Self::MailboxChanged => {
-                "This mailbox changed on the server. Use Get Mail before changing message flags."
+                language.text("This mailbox changed on the server. Use Get Mail before changing message flags.", "サーバー上のメールボックスが変更されました。フラグを変更する前に「受信」で更新してください。")
             }
             Self::MessageGone => {
-                "This message is no longer on the server. Use Get Mail to refresh the mailbox."
+                language.text("This message is no longer on the server. Use Get Mail to refresh the mailbox.", "このメールはサーバーにありません。「受信」でメールボックスを更新してください。")
             }
             Self::ReadOnly => {
-                "The server opened this mailbox as read-only. Message flags were not changed."
+                language.text("The server opened this mailbox as read-only. Message flags were not changed.", "サーバーがメールボックスを読み取り専用で開きました。フラグは変更されていません。")
             }
             Self::ReadStatusUnknown => {
-                "Read status could not be confirmed. Use Get Mail to refresh before trying again."
+                language.text("Read status could not be confirmed. Use Get Mail to refresh before trying again.", "既読状態を確認できません。「受信」で更新してからやり直してください。")
             }
             Self::FlagStatusUnknown => {
-                "Flag status could not be confirmed. Use Get Mail to refresh before trying again."
+                language.text("Flag status could not be confirmed. Use Get Mail to refresh before trying again.", "フラグの状態を確認できません。「受信」で更新してからやり直してください。")
             }
             Self::FlagNotPermanent => {
-                "This server does not permit saving this flag permanently. Use Get Mail to refresh."
+                language.text("This server does not permit saving this flag permanently. Use Get Mail to refresh.", "このサーバーではフラグを保存できません。「受信」で更新してください。")
             }
-            Self::Duplicate => "This email account has already been added.",
+            Self::Duplicate => language.text("This email account has already been added.", "このメールアカウントは登録済みです。"),
             Self::DeliveryUnknown => {
-                "Delivery could not be confirmed. Check whether the message arrived before sending it again."
+                language.text("Delivery could not be confirmed. Check whether the message arrived before sending it again.", "メールの到着を確認できません。再送の前に、相手に届いたか確認してください。")
             }
         }
     }
