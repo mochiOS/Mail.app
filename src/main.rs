@@ -20,7 +20,7 @@ impl App for MailApp {
         }
     }
     fn window(&self) -> WindowOptions {
-        WindowOptions::new("Mail")
+        WindowOptions::new(self.view.title())
             .size(1080.0, 720.0)
             .resizable(true)
     }

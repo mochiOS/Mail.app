@@ -99,7 +99,11 @@ fn no_command_injection_in_authentication() {
         protocol::imap_receive(&mut s, "user", "secret").err(),
         Some(Error::Authentication)
     );
-    assert!(!Error::Authentication.label().contains("secret"));
+    assert!(
+        !Error::Authentication
+            .label(appcore::localization::Language::English)
+            .contains("secret")
+    );
 }
 #[test]
 fn pop_uses_uidl_dot_unstuff_and_never_deletes() {

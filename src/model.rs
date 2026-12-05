@@ -1,4 +1,5 @@
 //! Session mailbox and locally organized message state.
+use appcore::localization::Language;
 use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Folder {
@@ -11,15 +12,15 @@ pub enum Folder {
     Trash,
 }
 impl Folder {
-    pub fn label(self) -> &'static str {
+    pub fn label(self, language: Language) -> &'static str {
         match self {
-            Self::Inbox => "Inbox",
-            Self::Unread => "Unread",
-            Self::Flagged => "Flagged",
-            Self::Drafts => "Drafts",
-            Self::Archive => "Archive",
-            Self::Sent => "Sent",
-            Self::Trash => "Trash",
+            Self::Inbox => language.text("Inbox", "受信箱"),
+            Self::Unread => language.text("Unread", "未読"),
+            Self::Flagged => language.text("Flagged", "フラグ付き"),
+            Self::Drafts => language.text("Drafts", "下書き"),
+            Self::Archive => language.text("Archive", "アーカイブ"),
+            Self::Sent => language.text("Sent", "送信済み"),
+            Self::Trash => language.text("Trash", "ゴミ箱"),
         }
     }
 }
