@@ -20,4 +20,4 @@ resources = ["appicon.png"]
 [[binary]]
 path = "/system/applications/Mail.app/entry.elf"
 kind = "application"
-requires = ["ipc.client", "ipc.server", "window.create", "keychain.access", "process.inspect", "net.connect", "system.random.read", "system.time.read"]
+requires = ["ipc.client", "ipc.server", "window.create", "settings.read", "keychain.access", "process.inspect", "net.connect", "system.random.read", "system.time.read"]
