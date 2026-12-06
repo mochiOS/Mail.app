@@ -653,10 +653,12 @@ impl Core {
                 self.body_scroll.borrow_mut().entry(id).or_default().clone()
             }
         };
-        Scroll::new(state).content(Contents {
-            core: self.clone(),
-            kind,
-        })
+        Scroll::new(state)
+            .reserve_vertical_scrollbar_space()
+            .content(Contents {
+                core: self.clone(),
+                kind,
+            })
     }
     #[cfg(test)]
     fn layout(&self, b: Rect) -> Layout {
@@ -3347,6 +3349,45 @@ mod tests {
                 );
                 assert!(f.view.core.query.is_focused());
             }
+        }
+    }
+
+    #[test]
+    fn oversized_mail_rows_keep_unread_markers_and_dates_clear_of_the_scrollbar() {
+        for mut theme in [Theme::MATERIAL_LIGHT, Theme::MATERIAL_DARK] {
+            for style in [&mut theme.typography.body, &mut theme.typography.label, &mut theme.typography.caption] {
+                style.size *= 24.0 / 13.0;
+                style.line_height *= 24.0 / 13.0;
+            }
+            let f = Fixture::new(1080.0);
+            let metrics = MailboxMetrics::new(&theme, &theme.typography, 1.0);
+            let body = f.view.core.mailbox_layout(f.bounds.get(), metrics).list_body().unwrap();
+            let right = body.origin.x + body.size.width;
+            let (display, _) = interface_frame(&f, &theme);
+            let scrollbar = display.commands().iter().find_map(|draw| match draw {
+                DrawCommand::FillRoundedRect { rect, color, .. }
+                    if *color == theme.scrollbar.thumb_color
+                        && rect.origin.x > body.origin.x
+                        && rect.origin.x < right
+                        && rect.origin.y >= body.origin.y => Some(*rect),
+                _ => None,
+            }).expect("message scrollbar");
+            let inside_list = |rect: Rect| rect.origin.x >= body.origin.x && rect.origin.x < right
+                && rect.origin.y >= body.origin.y && rect.origin.y < body.origin.y + body.size.height;
+            let markers = display.commands().iter().filter_map(|draw| match draw {
+                DrawCommand::FillRoundedRect { rect, color, .. }
+                    if rect.size == Size::new(6., 6.) && *color == theme.colors.destructive
+                       && inside_list(*rect) => Some(rect),
+                _ => None,
+            }).collect::<Vec<_>>();
+            assert!(!markers.is_empty());
+            assert!(markers.iter().all(|marker| marker.origin.x + marker.size.width < scrollbar.origin.x));
+            let date = display.commands().iter().find_map(|draw| match draw {
+                DrawCommand::DrawText { command } if command.text == "10:42"
+                    && inside_list(command.bounds) => Some(command),
+                _ => None,
+            }).expect("first message date");
+            assert!(date.bounds.origin.x + date.bounds.size.width < scrollbar.origin.x);
         }
     }
 
