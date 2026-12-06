@@ -2681,20 +2681,28 @@ impl Contents {
                     Folder::Drafts => self.core.drafts.borrow().len(),
                     _ => 0,
                 };
-                let row =
-                    SidebarItem::with_interaction(interaction, folder.label(self.core.language))
-                        .symbol(symbol)
-                        .selected(m.mailbox == mailbox)
-                        .trailing(if count > 0 {
-                            count.to_string()
-                        } else {
-                            String::new()
-                        })
-                        .on_select(move || pending.set(Some(action)));
+                let language = self.core.language;
+                let mut row = SidebarItem::with_interaction(interaction, folder.label(language))
+                    .symbol(symbol)
+                    .selected(m.mailbox == mailbox)
+                    .on_select(move || pending.set(Some(action)));
+                if count > 0 {
+                    row = match folder {
+                        Folder::Inbox | Folder::Unread => {
+                            let description = match language {
+                                Language::English => format!("{count} unread"),
+                                Language::Japanese => format!("未読{count}件"),
+                            };
+                            row.trailing_badge(NotificationBadge::count(count, description))
+                        }
+                        _ => row.trailing(count.to_string()),
+                    };
+                }
                 stack = stack.child(
                     Padding::symmetric(theme.spacing.small, 0.0)
                         .content(row)
-                        .frame(width, theme.layout.control_height),
+                        .layout()
+                        .width(width),
                 );
             }
         }
@@ -2840,12 +2848,8 @@ impl Contents {
             );
         if t.unread {
             heading = heading.child(
-                Ellipse::new()
-                    .color(EllipseColor::Custom(theme.list.status_marker))
-                    .frame(
-                        theme.layout.status_marker_size,
-                        theme.layout.status_marker_size,
-                    ),
+                NotificationBadge::dot(self.core.language.text("Unread", "未読"))
+                    .accessibility_hidden(true),
             );
         }
         let mut preview = HStack::new()
@@ -3812,6 +3816,50 @@ mod tests {
                     assert_eq!(f.view.core.form.feedback.borrow().as_str(), invalid);
                     assert!(f.view.core.worker.borrow().is_none());
                 }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unread_badges_follow_message_state_and_describe_the_count_once() {
+        for (language, annotated_inbox, inbox) in [
+            (Language::English, "Inbox, 2 unread", "Inbox"),
+            (Language::Japanese, "受信箱, 未読2件", "受信箱"),
+        ] {
+            let f = Fixture {
+                view: MailView::with_model(Model::preview(), true, language),
+                bounds: Cell::new(Rect::new(0.0, 0.0, 1080.0, 640.0)),
+            };
+            for theme in [Theme::MATERIAL_LIGHT, Theme::MATERIAL_DARK] {
+                let mut model = Model::preview();
+                for (index, thread) in model.threads.iter_mut().enumerate() {
+                    thread.unread = index < 2;
+                    thread.folder = Folder::Inbox;
+                }
+                *f.view.core.model.borrow_mut() = model;
+                let dots = |display: &DisplayList| {
+                    display.commands().iter().filter(|command| matches!(command,
+                        DrawCommand::FillRoundedRect { rect, color, .. }
+                            if rect.size == Size::new(6.0, 6.0) && *color == theme.colors.destructive,
+                    )).count()
+                };
+                let (display, nodes) = interface_frame(&f, &theme);
+                assert_eq!(dots(&display), 2);
+                let row = nodes.iter().find(|node|
+                    node.label.as_deref() == Some(annotated_inbox) && node.focusable
+                ).expect("Inbox button names its unread count");
+                assert!(f.bounds.get().intersection(row.bounds) == Some(row.bounds));
+                let (_, description) = annotated_inbox.split_once(", ").unwrap();
+                assert!(!nodes.iter().any(|node| node.role == AccessibilityRole::Status
+                    && node.label.as_deref() == Some(description)));
+                for thread in &mut f.view.core.model.borrow_mut().threads {
+                    thread.unread = false;
+                }
+                let (display, nodes) = interface_frame(&f, &theme);
+                assert_eq!(dots(&display), 0);
+                assert!(nodes.iter().any(|node| node.label.as_deref() == Some(inbox) && node.focusable));
+                assert!(!nodes.iter().any(|node| node.label.as_deref() == Some(annotated_inbox)));
             }
         }
     }
