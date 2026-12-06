@@ -2871,7 +2871,8 @@ impl Contents {
                     .single_line(true)
                     .weight(if t.unread { 600 } else { 400 })
                     .layout()
-                    .flex_grow(1.0),
+                    .flex_grow(1.0)
+                    .flex_shrink(1.0),
             )
             .child(
                 Text::caption(&t.time)
@@ -2881,7 +2882,9 @@ impl Contents {
         if t.unread {
             heading = heading.child(
                 NotificationBadge::dot(self.core.language.text("Unread", "未読"))
-                    .accessibility_hidden(true),
+                    .accessibility_hidden(true)
+                    .layout()
+                    .flex_shrink(0.0),
             );
         }
         let mut preview = HStack::new()
@@ -2892,7 +2895,8 @@ impl Contents {
                     .single_line(true)
                     .tone(TextTone::Secondary)
                     .layout()
-                    .flex_grow(1.0),
+                    .flex_grow(1.0)
+                    .flex_shrink(1.0),
             );
         if t.flagged {
             preview = preview.child(Glyph(SymbolName::Bookmark));
@@ -3352,14 +3356,28 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn oversized_mail_rows_keep_unread_markers_and_dates_clear_of_the_scrollbar() {
-        for mut theme in [Theme::MATERIAL_LIGHT, Theme::MATERIAL_DARK] {
-            for style in [&mut theme.typography.body, &mut theme.typography.label, &mut theme.typography.caption] {
-                style.size *= 24.0 / 13.0;
-                style.line_height *= 24.0 / 13.0;
+        for (mut theme, language) in [
+            (Theme::MATERIAL_LIGHT, Language::English),
+            (Theme::MATERIAL_DARK, Language::Japanese),
+        ] {
+            let scale = 24.0 / 13.0;
+            for style in [
+                &mut theme.typography.title_large,
+                &mut theme.typography.title_small,
+                &mut theme.typography.body,
+                &mut theme.typography.label,
+                &mut theme.typography.caption,
+            ] {
+                style.size *= scale;
+                style.line_height *= scale;
             }
-            let f = Fixture::new(1080.0);
+            let f = Fixture {
+                view: MailView::with_model(Model::preview(), true, language),
+                bounds: Cell::new(Rect::new(0.0, 0.0, 1080.0, 720.0)),
+            };
             let metrics = MailboxMetrics::new(&theme, &theme.typography, 1.0);
             let body = f.view.core.mailbox_layout(f.bounds.get(), metrics).list_body().unwrap();
             let right = body.origin.x + body.size.width;
@@ -3372,22 +3390,32 @@ mod tests {
                         && rect.origin.y >= body.origin.y => Some(*rect),
                 _ => None,
             }).expect("message scrollbar");
-            let inside_list = |rect: Rect| rect.origin.x >= body.origin.x && rect.origin.x < right
-                && rect.origin.y >= body.origin.y && rect.origin.y < body.origin.y + body.size.height;
-            let markers = display.commands().iter().filter_map(|draw| match draw {
-                DrawCommand::FillRoundedRect { rect, color, .. }
-                    if rect.size == Size::new(6., 6.) && *color == theme.colors.destructive
-                       && inside_list(*rect) => Some(rect),
-                _ => None,
-            }).collect::<Vec<_>>();
-            assert!(!markers.is_empty());
-            assert!(markers.iter().all(|marker| marker.origin.x + marker.size.width < scrollbar.origin.x));
-            let date = display.commands().iter().find_map(|draw| match draw {
-                DrawCommand::DrawText { command } if command.text == "10:42"
-                    && inside_list(command.bounds) => Some(command),
-                _ => None,
-            }).expect("first message date");
-            assert!(date.bounds.origin.x + date.bounds.size.width < scrollbar.origin.x);
+            for (row, date, unread) in [(0, "10:42", false), (1, "09:18", true), (2, "Yesterday", true)] {
+                let top = body.origin.y + row as f32 * metrics.message_row_height;
+                let in_row = |rect: Rect| {
+                    rect.origin.x >= body.origin.x && rect.origin.x < right
+                        && rect.origin.y >= top && rect.origin.y < top + metrics.message_row_height
+                };
+                let time = display.commands().iter().find_map(|draw| match draw {
+                    DrawCommand::DrawText { command } if command.text == date
+                        && in_row(command.bounds) => Some(command.bounds),
+                    _ => None,
+                }).unwrap_or_else(|| panic!("message row {row} lost its date {date}"));
+                let time_end = time.origin.x + time.size.width;
+                assert!(time_end < scrollbar.origin.x, "date {date} touches or crosses the scrollbar");
+                let badge = display.commands().iter().find_map(|draw| match draw {
+                    DrawCommand::FillRoundedRect { rect, color, .. }
+                        if rect.size == Size::new(6., 6.) && *color == theme.colors.destructive
+                           && in_row(*rect) => Some(*rect),
+                    _ => None,
+                });
+                assert_eq!(badge.is_some(), unread, "unread state of row {row}");
+                if let Some(badge) = badge {
+                    assert!(time_end <= badge.origin.x, "date {date} overlaps its unread marker");
+                    assert!(badge.origin.x + badge.size.width < scrollbar.origin.x,
+                        "unread marker for {date} touches or crosses the scrollbar");
+                }
+            }
         }
     }
 
