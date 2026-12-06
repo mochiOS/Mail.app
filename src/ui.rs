@@ -1,6 +1,8 @@
 use crate::account_ui::{AccountForm, AccountPage, Provider};
 use crate::backend::{self, Account, Error, Result};
-use crate::layout::{Layout, MESSAGE_ROW_HEIGHT, STATUS_HEIGHT, Width};
+#[cfg(test)]
+use crate::layout::MESSAGE_ROW_HEIGHT;
+use crate::layout::{Layout, MailboxMetrics, STATUS_HEIGHT, Width};
 use crate::model::{Folder, Mailbox, Model, Page};
 use crate::protocol::ImapFlag;
 #[cfg(test)]
@@ -656,7 +658,13 @@ impl Core {
             kind,
         })
     }
+    #[cfg(test)]
     fn layout(&self, b: Rect) -> Layout {
+        let theme = Theme::current();
+        self.mailbox_layout(b, MailboxMetrics::new(&theme, &theme.typography, 1.0))
+    }
+
+    fn mailbox_layout(&self, b: Rect, metrics: MailboxMetrics) -> Layout {
         let m = self.model.borrow();
         // A stable footer prevents receiving/flag updates from shifting the panes.
         let content = if m.page != Page::Compose {
@@ -664,7 +672,7 @@ impl Core {
                 b.origin.x,
                 b.origin.y,
                 b.size.width,
-                b.size.height - STATUS_HEIGHT,
+                b.size.height - metrics.status_height,
             )
         } else {
             b
@@ -675,6 +683,7 @@ impl Core {
             m.sidebar_hidden,
             m.sidebar_width,
             m.list_width,
+            metrics,
         )
     }
     fn ids(&self) -> Vec<usize> {
@@ -1572,19 +1581,36 @@ impl MailView {
         c.request_redraw_in(b);
         result
     }
+    fn folder_heading(&self, b: Rect, c: &mut MeasureContext<'_>) -> (Text, Rect) {
+        let reserved = if self.core.model.borrow().folders_open {
+            60.0
+        } else {
+            32.0
+        };
+        let label = Text::label(self.core.language.text("Mailboxes", "メールボックス"))
+            .color(c.theme.colors.text_secondary);
+        let width = (b.size.width - reserved).max(0.0);
+        let height = label
+            .measure(Constraints::loose(Size::new(width, b.size.height)), c)
+            .height
+            .max(24.0);
+        (
+            label,
+            rect(b.origin.x + 16.0, b.origin.y + 12.0, width, height),
+        )
+    }
+
     fn folder_panel(&self, b: Rect, c: &mut PaintContext<'_>) {
         Surface::sidebar().paint(b, c);
-        Text::label(self.core.language.text("Mailboxes", "メールボックス"))
-            .color(c.theme.colors.text_secondary)
-            .paint(
-                rect(
-                    b.origin.x + 16.0,
-                    b.origin.y + 12.0,
-                    b.size.width - 60.0,
-                    24.0,
-                ),
-                c,
-            );
+        let (label, heading) = self.folder_heading(
+            b,
+            &mut MeasureContext {
+                theme: c.theme,
+                typography: c.typography,
+                text_measurer: c.text_measurer,
+            },
+        );
+        label.paint(heading, c);
         if self.core.model.borrow().folders_open {
             self.core
                 .icon(
@@ -1604,7 +1630,7 @@ impl MailView {
         }
         self.core
             .scroll(Content::Folders)
-            .paint(Layout::content(b, 48.0), c);
+            .paint(Layout::content(b, heading.size.height + 24.0), c);
     }
     // Paint and input use exactly the same controls and frames at every width.
     fn action_toolbar(&self, l: &Layout) -> ActionToolbar<Action> {
@@ -2095,7 +2121,8 @@ impl View for MailView {
             self.welcome(b, c);
             return;
         }
-        let l = self.core.layout(b);
+        let metrics = MailboxMetrics::new(c.theme, c.typography, c.text_measurer.font_scale());
+        let l = self.core.mailbox_layout(b, metrics);
         // Junction cutouts reveal the same chrome as the toolbar and sidebar.
         Surface::sidebar().paint(b, c);
         if l.composer {
@@ -2147,9 +2174,9 @@ impl View for MailView {
         }
         let footer = rect(
             b.origin.x,
-            b.origin.y + (b.size.height - STATUS_HEIGHT).max(0.0),
+            b.origin.y + (b.size.height - metrics.status_height).max(0.0),
             b.size.width,
-            STATUS_HEIGHT.min(b.size.height),
+            metrics.status_height.min(b.size.height),
         );
         Toolbar::bottom(Text::metadata(self.core.status.borrow().clone()).single_line(true))
             .paint(footer, c);
@@ -2219,7 +2246,8 @@ impl View for MailView {
             }
             return result;
         }
-        let l = self.core.layout(b);
+        let metrics = MailboxMetrics::measure(&c.measure_context());
+        let l = self.core.mailbox_layout(b, metrics);
         if l.composer && self.core.sending.get() {
             return EventResult::Consumed;
         }
@@ -2541,11 +2569,12 @@ impl MailView {
                     ),
             );
         }
-        r.merge(
-            self.core
-                .scroll(Content::Folders)
-                .handle_event(Layout::content(b, 48.0), event, c),
-        )
+        let (_, heading) = self.folder_heading(b, &mut c.measure_context());
+        r.merge(self.core.scroll(Content::Folders).handle_event(
+            Layout::content(b, heading.size.height + 24.0),
+            event,
+            c,
+        ))
     }
     fn split_event(&self, l: &Layout, event: &ViewEvent, c: &mut EventContext<'_>) -> bool {
         let Some(list) = l.list else { return false };
@@ -2685,6 +2714,7 @@ impl Contents {
                 let mut row = SidebarItem::with_interaction(interaction, folder.label(language))
                     .symbol(symbol)
                     .selected(m.mailbox == mailbox)
+                    .wrap_label()
                     .on_select(move || pending.set(Some(action)));
                 if count > 0 {
                     row = match folder {
@@ -2890,7 +2920,7 @@ impl Contents {
             )
             .on_select(move || pending.set(Some(Action::Open(id))))
     }
-    fn messages(&self, theme: &Theme) -> Box<dyn View> {
+    fn messages(&self, theme: &Theme, row_height: f32) -> Box<dyn View> {
         let m = self.core.model.borrow();
         if m.mailbox.folder == Folder::Drafts {
             let drafts = self.core.drafts.borrow();
@@ -2924,7 +2954,7 @@ impl Contents {
                             &draft.to
                         })
                         .on_select(move || pending.set(Some(Action::ResumeDraft(id))))
-                        .height(MESSAGE_ROW_HEIGHT),
+                        .height(row_height),
                 );
             }
             return Box::new(list);
@@ -2946,7 +2976,7 @@ impl Contents {
         Box::new(
             List::new().rows(
                 ids.into_iter()
-                    .map(|id| self.mail_row(id, theme).height(MESSAGE_ROW_HEIGHT)),
+                    .map(|id| self.mail_row(id, theme).height(row_height)),
             ),
         )
     }
@@ -2959,14 +2989,21 @@ impl View for Contents {
         match self.kind {
             Content::Folders => self.folders(c.maximum.width, ctx.theme).measure(c, ctx),
             Content::Reader => self.reader(c.maximum.width, ctx.theme).measure(c, ctx),
-            Content::List => self.messages(ctx.theme).measure(c, ctx),
+            Content::List => self
+                .messages(ctx.theme, MailboxMetrics::measure(ctx).message_row_height)
+                .measure(c, ctx),
         }
     }
     fn paint(&self, b: Rect, c: &mut PaintContext<'_>) {
         match self.kind {
             Content::Folders => self.folders(b.size.width, c.theme).paint(b, c),
             Content::Reader => self.reader(b.size.width, c.theme).paint(b, c),
-            Content::List => self.messages(c.theme).paint(b, c),
+            Content::List => {
+                let metrics =
+                    MailboxMetrics::new(c.theme, c.typography, c.text_measurer.font_scale());
+                self.messages(c.theme, metrics.message_row_height)
+                    .paint(b, c)
+            }
         }
     }
     fn handle_event(&self, b: Rect, event: &ViewEvent, c: &mut EventContext<'_>) -> EventResult {
@@ -2977,7 +3014,11 @@ impl View for Contents {
             Content::Reader => self
                 .reader(b.size.width, c.theme())
                 .handle_event(b, event, c),
-            Content::List => self.messages(c.theme()).handle_event(b, event, c),
+            Content::List => {
+                let metrics = MailboxMetrics::measure(&c.measure_context());
+                self.messages(c.theme(), metrics.message_row_height)
+                    .handle_event(b, event, c)
+            }
         }
     }
 }
@@ -3210,6 +3251,105 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn scaled_mailbox_reflows_rows_search_and_status_with_matching_input_geometry() {
+        for mut theme in [Theme::MATERIAL_LIGHT, Theme::MATERIAL_DARK] {
+            let scale = 24.0 / 13.0;
+            for style in [
+                &mut theme.typography.title_large,
+                &mut theme.typography.title_small,
+                &mut theme.typography.body,
+                &mut theme.typography.label,
+                &mut theme.typography.caption,
+            ] {
+                style.size *= scale;
+                style.line_height *= scale;
+            }
+            let metrics = MailboxMetrics::new(&theme, &theme.typography, 1.0);
+            assert!(metrics.message_row_height > MESSAGE_ROW_HEIGHT);
+            assert!(metrics.status_height > STATUS_HEIGHT);
+            for width in [360.0, 1080.0] {
+                let f = Fixture::new(width);
+                {
+                    let mut model = f.view.core.model.borrow_mut();
+                    model.page = Page::List;
+                    let first = model.visible("")[0];
+                    model
+                        .threads
+                        .iter_mut()
+                        .find(|thread| thread.id == first)
+                        .unwrap()
+                        .subject = "来週のランチ".into();
+                }
+                *f.view.core.status.borrow_mut() = "Receiving mail…".into();
+                let layout = f.view.core.mailbox_layout(f.bounds.get(), metrics);
+                let search = layout.search().unwrap();
+                let body = layout.list_body().unwrap();
+                let (draw, _) = interface_frame(&f, &theme);
+                let commands = draw.commands();
+                let text = |value, left, right| {
+                    commands
+                        .iter()
+                        .find_map(|command| match command {
+                            DrawCommand::DrawText { command }
+                                if command.text == value
+                                    && command.bounds.origin.x >= left
+                                    && command.bounds.origin.x < right =>
+                            {
+                                Some(command)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("missing text {value:?} at window width {width}"))
+                };
+                let list_end = body.origin.x + body.size.width;
+                let title = text("Inbox", body.origin.x, list_end);
+                assert!(title.bounds.origin.y + title.line_height < search.origin.y);
+                let status = text("Receiving mail…", 0.0, width);
+                assert!(status.bounds.size.height >= status.line_height);
+                assert!(search.origin.y + search.size.height < body.origin.y);
+
+                let model = f.view.core.model.borrow();
+                let visible = model.visible("");
+                let first = model.thread(visible[0]).unwrap();
+                let sender = text(
+                    first.messages.last().unwrap().sender.as_str(),
+                    body.origin.x,
+                    list_end,
+                );
+                let subject = text(first.subject.as_str(), body.origin.x, list_end);
+                assert!(sender.bounds.size.height >= sender.line_height);
+                assert!(subject.bounds.size.height >= subject.line_height);
+                assert!(sender.bounds.origin.y + sender.line_height <= subject.bounds.origin.y);
+                drop(model);
+
+                let mut fonts = TextMeasurer::new();
+                let mut input = EventContext::new(&theme, &theme.typography, &mut fonts);
+                let position = Point::new(
+                    search.origin.x + 48.0,
+                    search.origin.y + search.size.height * 0.5,
+                );
+                f.view.handle_event(
+                    f.bounds.get(),
+                    &ViewEvent::PointerPressed {
+                        position,
+                        button: PointerButton::Primary,
+                    },
+                    &mut input,
+                );
+                f.view.handle_event(
+                    f.bounds.get(),
+                    &ViewEvent::PointerReleased {
+                        position,
+                        button: PointerButton::Primary,
+                    },
+                    &mut input,
+                );
+                assert!(f.view.core.query.is_focused());
+            }
+        }
+    }
+
     #[test]
     fn status_changes_never_move_the_mail_panes_or_search_field() {
         let f = Fixture::new(1080.0);

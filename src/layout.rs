@@ -1,5 +1,8 @@
 use crate::model::Page;
-use appcore::prelude::*;
+use appcore::{
+    prelude::*,
+    viewkit::{typography::Typography, view::MeasureContext},
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Width {
     Compact,
@@ -14,6 +17,7 @@ pub struct Layout {
     pub list: Option<Rect>,
     pub reader: Option<Rect>,
     pub composer: bool,
+    metrics: MailboxMetrics,
 }
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::new(x, y, w.max(0.0), h.max(0.0))
@@ -21,6 +25,64 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 pub const TOOLBAR_HEIGHT: f32 = 48.0;
 pub const MESSAGE_ROW_HEIGHT: f32 = 88.0;
 pub const STATUS_HEIGHT: f32 = 40.0;
+const SEARCH_HEIGHT: f32 = 30.0;
+const SEARCH_GAP: f32 = 12.0;
+
+#[derive(Clone, Copy)]
+pub struct MailboxMetrics {
+    title_large: f32,
+    title_small: f32,
+    caption: f32,
+    header_spacing: f32,
+    pub message_row_height: f32,
+    pub status_height: f32,
+    search_height: f32,
+}
+
+impl MailboxMetrics {
+    pub fn measure(context: &MeasureContext<'_>) -> Self {
+        Self::new(
+            context.theme,
+            context.typography,
+            context.text_measurer.font_scale(),
+        )
+    }
+
+    pub fn new(theme: &Theme, typography: &Typography, scale: f32) -> Self {
+        let caption = typography.caption.line_height * scale;
+        let body = typography.body.line_height * scale;
+        let label = typography.label.line_height * scale;
+        Self {
+            title_large: typography.title_large.line_height * scale,
+            title_small: typography.title_small.line_height * scale,
+            caption,
+            header_spacing: theme.spacing.small * 2.0 + theme.spacing.extra_small,
+            message_row_height: (body
+                + label
+                + caption
+                + theme.list.row_padding * 2.0
+                + theme.spacing.extra_small * 2.0)
+                .ceil()
+                .max(MESSAGE_ROW_HEIGHT),
+            status_height: (caption + theme.spacing.medium * 2.0)
+                .ceil()
+                .max(STATUS_HEIGHT),
+            search_height: (body + theme.spacing.extra_small * 2.0)
+                .ceil()
+                .max(SEARCH_HEIGHT),
+        }
+    }
+
+    fn search_offset(self, width: Width) -> f32 {
+        let (title, minimum) = match width {
+            Width::Compact => (self.title_large, 78.0),
+            Width::Regular | Width::Wide => (self.title_small, 62.0),
+        };
+        (title + self.caption + self.header_spacing)
+            .ceil()
+            .max(minimum)
+    }
+}
 
 impl Layout {
     // Local layout proposals: 280px list + 400px reader + spacing; not global design tokens.
@@ -30,6 +92,7 @@ impl Layout {
         sidebar_hidden: bool,
         sidebar_width: f32,
         list_width: f32,
+        metrics: MailboxMetrics,
     ) -> Self {
         let width = if b.size.width < 740.0 {
             Width::Compact
@@ -46,6 +109,7 @@ impl Layout {
                 list: None,
                 reader: Some(b),
                 composer: true,
+                metrics,
             };
         }
         let content = Self::content(b, TOOLBAR_HEIGHT);
@@ -57,6 +121,7 @@ impl Layout {
                 list: (page != Page::Reader).then_some(content),
                 reader: (page == Page::Reader).then_some(content),
                 composer: false,
+                metrics,
             };
         }
         let sw = if width == Width::Wide && !sidebar_hidden {
@@ -84,6 +149,7 @@ impl Layout {
                 content.size.height,
             )),
             composer: false,
+            metrics,
         }
     }
     pub fn content(b: Rect, top: f32) -> Rect {
@@ -106,27 +172,16 @@ impl Layout {
         self.list.map(|b| {
             rect(
                 b.origin.x + 16.0,
-                b.origin.y
-                    + if self.width == Width::Compact {
-                        78.0
-                    } else {
-                        62.0
-                    },
+                b.origin.y + self.metrics.search_offset(self.width),
                 b.size.width - 32.0,
-                30.0,
+                self.metrics.search_height,
             )
         })
     }
     pub fn list_body(&self) -> Option<Rect> {
         self.list.map(|b| {
-            Self::content(
-                b,
-                if self.width == Width::Compact {
-                    120.0
-                } else {
-                    104.0
-                },
-            )
+            let search_bottom = self.metrics.search_offset(self.width) + self.metrics.search_height;
+            Self::content(b, search_bottom + SEARCH_GAP)
         })
     }
     pub fn floating_compose(&self) -> Option<Rect> {
@@ -152,7 +207,9 @@ mod tests {
         ] {
             for page in [Page::List, Page::Reader, Page::Compose] {
                 let b = Rect::new(24.0, 12.0, w, 640.0);
-                let l = Layout::new(b, page, false, 240.0, 400.0);
+                let theme = Theme::MATERIAL_LIGHT;
+                let metrics = MailboxMetrics::new(&theme, &theme.typography, 1.0);
+                let l = Layout::new(b, page, false, 240.0, 400.0, metrics);
                 for r in [l.sidebar, l.list, l.reader].into_iter().flatten() {
                     assert!(
                         r.origin.x >= b.origin.x
