@@ -1,4 +1,6 @@
 //! Account setup uses the same field geometry for painting and event delivery.
+use appcore::viewkit::theme::component_metrics::account_form as ui_size;
+use appcore::viewkit::theme::SpacingTokens as UiSpacing;
 use crate::backend::{Config, Credential, Error, Protocol, Result, Security};
 use appcore::viewkit::event::{EventContext, EventResult, ViewEvent};
 use appcore::viewkit::view::PaintContext;
@@ -130,27 +132,27 @@ impl AccountForm {
     }
     pub fn submit_y(&self) -> f32 {
         if !self.expanded() {
-            392.0
+            ui_size::SIMPLE_SUBMIT
         } else if self.advanced.get() {
-            862.0
+            ui_size::EXPANDED_SUBMIT
         } else {
-            762.0
+            ui_size::MANUAL_SUBMIT
         }
     }
     pub fn height(&self) -> f32 {
-        self.submit_y() + 180.0
+        self.submit_y() + ui_size::FOOTER
     }
     pub fn fields(&self, b: Rect) -> Vec<(usize, Rect, &'static str)> {
-        let w = (b.size.width - 48.0).max(0.0);
+        let w = (b.size.width - ui_size::PANEL_GUTTERS).max(0.0);
         let mut fields = vec![
             (
                 0,
-                rect(b, 24.0, 144.0, w, 32.0),
+                rect(b, ui_size::PANEL_PADDING, ui_size::IDENTITY_TOP, w, ui_size::FIELD_HEIGHT),
                 self.language.text("Email address", "メールアドレス"),
             ),
             (
                 2,
-                rect(b, 24.0, 220.0, w, 32.0),
+                rect(b, ui_size::PANEL_PADDING, ui_size::ADDRESS_TOP, w, ui_size::FIELD_HEIGHT),
                 if self.provider.get() == Provider::Gmail {
                     self.language.text("App password", "アプリパスワード")
                 } else {
@@ -162,35 +164,35 @@ impl AccountForm {
             fields.extend([
                 (
                     3,
-                    rect(b, 24.0, 412.0, w, 32.0),
+                    rect(b, ui_size::PANEL_PADDING, ui_size::INCOMING_TOP, w, ui_size::FIELD_HEIGHT),
                     self.language.text("Server address", "サーバーアドレス"),
                 ),
                 (
                     4,
-                    rect(b, 24.0, 478.0, 96.0, 32.0),
+                    rect(b, ui_size::PANEL_PADDING, ui_size::INCOMING_PORT_TOP, ui_size::PORT_WIDTH, ui_size::FIELD_HEIGHT),
                     self.language.text("Port", "ポート"),
                 ),
                 (
                     5,
-                    rect(b, 24.0, 582.0, w, 32.0),
+                    rect(b, ui_size::PANEL_PADDING, ui_size::OUTGOING_TOP, w, ui_size::FIELD_HEIGHT),
                     self.language.text("Server address", "サーバーアドレス"),
                 ),
                 (
                     6,
-                    rect(b, 24.0, 648.0, 96.0, 32.0),
+                    rect(b, ui_size::PANEL_PADDING, ui_size::OUTGOING_PORT_TOP, ui_size::PORT_WIDTH, ui_size::FIELD_HEIGHT),
                     self.language.text("Port", "ポート"),
                 ),
             ]);
             if self.advanced.get() {
                 fields.push((
                     1,
-                    rect(b, 24.0, 764.0, w, 32.0),
+                    rect(b, ui_size::PANEL_PADDING, ui_size::SECRET_TOP, w, ui_size::FIELD_HEIGHT),
                     self.language.text("Username", "ユーザー名"),
                 ));
             }
         }
         for (_, frame, _) in &mut fields {
-            frame.origin.y += 32.0;
+            frame.origin.y += UiSpacing::DEFAULT.double_extra_large;
         }
         fields
     }
@@ -307,39 +309,39 @@ impl AccountForm {
                     rect(
                         b,
                         frame.origin.x - b.origin.x,
-                        frame.origin.y - b.origin.y - 22.0,
+                        frame.origin.y - b.origin.y - ui_size::LABEL_OFFSET,
                         frame.size.width,
-                        20.0,
+                        ui_size::LABEL_HEIGHT,
                     ),
                     c,
                 );
             self.field(i).paint(frame, c);
         }
         if self.provider.get() == Provider::Gmail {
-            Text::caption(self.language.text("Use an app password from your Google Account.\nYour regular Google password will not work.", "Google アカウントで発行したアプリパスワードを入力してください。\n通常の Google パスワードは使えません。")).color(c.theme.colors.text_secondary).paint(rect(b,24.0,296.0,b.size.width-48.0,44.0),c);
+            Text::caption(self.language.text("Use an app password from your Google Account.\nYour regular Google password will not work.", "Google アカウントで発行したアプリパスワードを入力してください。\n通常の Google パスワードは使えません。")).color(c.theme.colors.text_secondary).paint(rect(b,ui_size::PANEL_PADDING,ui_size::HINT_TOP,b.size.width-ui_size::PANEL_GUTTERS,ui_size::HINT_HEIGHT),c);
         }
         if self.expanded() {
             Text::label(self.language.text("Incoming Mail", "受信メール"))
-                .paint(rect(b, 24.0, 388.0, b.size.width - 48.0, 24.0), c);
+                .paint(rect(b, ui_size::PANEL_PADDING, ui_size::INCOMING_TITLE, b.size.width - ui_size::PANEL_GUTTERS, UiSpacing::DEFAULT.extra_large), c);
             Text::caption(self.provider.get().title())
                 .color(c.theme.colors.text_secondary)
                 .alignment(TextAlignment::End)
-                .paint(rect(b, b.size.width - 100.0, 388.0, 76.0, 24.0), c);
+                .paint(rect(b, b.size.width - ui_size::ACTION_INSET, ui_size::INCOMING_TITLE, ui_size::ACTION_WIDTH, UiSpacing::DEFAULT.extra_large), c);
             Text::caption(self.language.text("Connection security", "接続の暗号化"))
                 .color(c.theme.colors.text_secondary)
-                .paint(rect(b, 140.0, 488.0, b.size.width - 164.0, 20.0), c);
+                .paint(rect(b, ui_size::OPTIONS_LEFT, ui_size::INCOMING_HINT, b.size.width - ui_size::OPTIONS_INSET, ui_size::LABEL_HEIGHT), c);
             Rectangle::new()
                 .color(RectangleColor::Custom(c.theme.colors.border))
-                .paint(rect(b, 24.0, 544.0, b.size.width - 48.0, 1.0), c);
+                .paint(rect(b, ui_size::PANEL_PADDING, ui_size::SEPARATOR_Y, b.size.width - ui_size::PANEL_GUTTERS, 1.0), c);
             Text::label(self.language.text("Outgoing Mail", "送信メール"))
-                .paint(rect(b, 24.0, 558.0, b.size.width - 48.0, 24.0), c);
+                .paint(rect(b, ui_size::PANEL_PADDING, ui_size::OUTGOING_TITLE, b.size.width - ui_size::PANEL_GUTTERS, UiSpacing::DEFAULT.extra_large), c);
             Text::caption("SMTP")
                 .color(c.theme.colors.text_secondary)
                 .alignment(TextAlignment::End)
-                .paint(rect(b, b.size.width - 100.0, 558.0, 76.0, 24.0), c);
+                .paint(rect(b, b.size.width - ui_size::ACTION_INSET, ui_size::OUTGOING_TITLE, ui_size::ACTION_WIDTH, UiSpacing::DEFAULT.extra_large), c);
             Text::caption(self.language.text("Connection security", "接続の暗号化"))
                 .color(c.theme.colors.text_secondary)
-                .paint(rect(b, 140.0, 658.0, b.size.width - 164.0, 20.0), c);
+                .paint(rect(b, ui_size::OPTIONS_LEFT, ui_size::OUTGOING_HINT, b.size.width - ui_size::OPTIONS_INSET, ui_size::LABEL_HEIGHT), c);
         }
     }
     pub fn event(&self, b: Rect, e: &ViewEvent, c: &mut EventContext<'_>) -> EventResult {

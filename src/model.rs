@@ -1,4 +1,5 @@
 //! Session mailbox and locally organized message state.
+use appcore::viewkit::theme::component_metrics::reading_panes as ui_size;
 use appcore::localization::Language;
 use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -203,8 +204,8 @@ impl Model {
             expanded: BTreeSet::new(),
             folders_open: false,
             sidebar_hidden: false,
-            sidebar_width: 188.0,
-            list_width: 300.0,
+            sidebar_width: ui_size::SIDEBAR_INITIAL,
+            list_width: ui_size::LIST_INITIAL,
             previous_page: Page::List,
         }
     }
@@ -256,8 +257,8 @@ impl Model {
             expanded: BTreeSet::new(),
             folders_open: false,
             sidebar_hidden: false,
-            sidebar_width: 188.0,
-            list_width: 300.0,
+            sidebar_width: ui_size::SIDEBAR_INITIAL,
+            list_width: ui_size::LIST_INITIAL,
             previous_page: Page::List,
         }
     }

@@ -1,3 +1,5 @@
+use appcore::viewkit::theme::component_metrics::{account_form as ui_size, reading_panes};
+use appcore::viewkit::theme::SpacingTokens as UiSpacing;
 use crate::account_ui::{AccountForm, AccountPage, Provider};
 use crate::backend::{self, Account, Error, Result};
 #[cfg(test)]
@@ -1079,17 +1081,17 @@ impl MailView {
 
     fn account_bounds(b: Rect) -> Rect {
         rect(
-            b.origin.x + ((b.size.width - 560.0) / 2.0).max(0.0),
+            b.origin.x + ((b.size.width - ui_size::PANEL_EXTENT) / 2.0).max(0.0),
             b.origin.y,
-            b.size.width.min(560.0),
+            b.size.width.min(ui_size::PANEL_EXTENT),
             b.size.height,
         )
     }
     fn account_height(&self) -> f32 {
         match self.core.form.page.get() {
             AccountPage::Details => self.core.form.height(),
-            AccountPage::List => 320.0 + self.core.model.borrow().accounts.len() as f32 * 64.0,
-            _ => 560.0,
+            AccountPage::List => ui_size::LIST_BASE + self.core.model.borrow().accounts.len() as f32 * UiSpacing::DEFAULT.giant,
+            _ => ui_size::LIST_HEIGHT,
         }
     }
     fn account_buttons(&self, b: Rect) -> Vec<(Rect, String, Action)> {
@@ -1097,7 +1099,7 @@ impl MailView {
         let w = b.size.width;
         let m = self.core.model.borrow();
         let mut buttons = vec![(
-            rect(b.origin.x + w - 88.0, b.origin.y + 20.0, 64.0, 28.0),
+            rect(b.origin.x + w - ui_size::ACTION_INSET_END, b.origin.y + ui_size::HEADER_TOP, ui_size::CLOSE_WIDTH, ui_size::HEADER_HEIGHT),
             self.core.language.text("Done", "完了").into(),
             Action::CloseAccounts,
         )];
@@ -1106,7 +1108,7 @@ impl MailView {
                 && (self.core.preview.get() || m.accounts.is_empty()))
         {
             buttons.push((
-                rect(b.origin.x + 24.0, b.origin.y + 20.0, 72.0, 28.0),
+                rect(b.origin.x + UiSpacing::DEFAULT.extra_large, b.origin.y + ui_size::HEADER_TOP, ui_size::BACK_WIDTH, ui_size::HEADER_HEIGHT),
                 self.core.language.text("Back", "戻る").into(),
                 Action::AccountBack,
             ));
@@ -1116,10 +1118,10 @@ impl MailView {
                 for (i, a) in m.accounts.iter().enumerate() {
                     buttons.push((
                         rect(
-                            b.origin.x + 24.0,
-                            b.origin.y + 148.0 + i as f32 * 64.0,
-                            w - 48.0,
-                            48.0,
+                            b.origin.x + UiSpacing::DEFAULT.extra_large,
+                            b.origin.y + ui_size::FIRST_ROW_Y + i as f32 * UiSpacing::DEFAULT.giant,
+                            w - UiSpacing::DEFAULT.huge,
+                            UiSpacing::DEFAULT.huge,
                         ),
                         a.config.email.clone(),
                         Action::ManageAccount(i),
@@ -1127,10 +1129,10 @@ impl MailView {
                 }
                 buttons.push((
                     rect(
-                        b.origin.x + 24.0,
-                        b.origin.y + 140.0 + m.accounts.len() as f32 * 64.0,
-                        144.0,
-                        30.0,
+                        b.origin.x + UiSpacing::DEFAULT.extra_large,
+                        b.origin.y + ui_size::ADD_TOP + m.accounts.len() as f32 * UiSpacing::DEFAULT.giant,
+                        ui_size::ADD_WIDTH,
+                        ui_size::ACTION_HEIGHT,
                     ),
                     self.core
                         .language
@@ -1160,10 +1162,10 @@ impl MailView {
                 {
                     buttons.push((
                         rect(
-                            b.origin.x + 24.0,
-                            b.origin.y + 152.0 + i as f32 * 72.0,
-                            w - 48.0,
-                            48.0,
+                            b.origin.x + UiSpacing::DEFAULT.extra_large,
+                            b.origin.y + ui_size::PROVIDER_TOP + i as f32 * ui_size::PROVIDER_PITCH,
+                            w - UiSpacing::DEFAULT.huge,
+                            UiSpacing::DEFAULT.huge,
                         ),
                         label.into(),
                         Action::Preset(kind),
@@ -1172,7 +1174,7 @@ impl MailView {
             }
             AccountPage::Details => {
                 buttons.push((
-                    rect(b.origin.x + 24.0, b.origin.y + 348.0, 180.0, 28.0),
+                    rect(b.origin.x + UiSpacing::DEFAULT.extra_large, b.origin.y + ui_size::MANUAL_ACTION_Y, ui_size::MANUAL_WIDTH, ui_size::HEADER_HEIGHT),
                     if f.advanced.get() {
                         self.core
                             .language
@@ -1186,7 +1188,7 @@ impl MailView {
                 if f.expanded() {
                     for (y, selected, actions) in [
                         (
-                            510.0,
+                            ui_size::INCOMING_OPTIONS,
                             f.incoming_security.get(),
                             [
                                 Action::IncomingSecurityValue(backend::Security::Tls),
@@ -1194,7 +1196,7 @@ impl MailView {
                             ],
                         ),
                         (
-                            680.0,
+                            ui_size::OUTGOING_OPTIONS,
                             f.smtp_security.get(),
                             [
                                 Action::SmtpSecurityValue(backend::Security::Tls),
@@ -1203,14 +1205,14 @@ impl MailView {
                         ),
                     ] {
                         let _ = selected;
-                        let cell = (w - 164.0) / 2.0;
+                        let cell = (w - ui_size::OPTIONS_INSET) / 2.0;
                         for (i, label) in ["TLS", "STARTTLS"].into_iter().enumerate() {
                             buttons.push((
                                 rect(
-                                    b.origin.x + 140.0 + i as f32 * cell,
+                                    b.origin.x + ui_size::OPTIONS_LEFT + i as f32 * cell,
                                     b.origin.y + y,
-                                    cell - 4.0,
-                                    32.0,
+                                    cell - UiSpacing::DEFAULT.extra_small,
+                                    UiSpacing::DEFAULT.double_extra_large,
                                 ),
                                 label.into(),
                                 actions[i],
@@ -1220,10 +1222,10 @@ impl MailView {
                 }
                 buttons.push((
                     rect(
-                        b.origin.x + w - 148.0,
+                        b.origin.x + w - ui_size::FIRST_ROW_Y,
                         b.origin.y + f.submit_y(),
-                        124.0,
-                        32.0,
+                        ui_size::SECURITY_WIDTH,
+                        UiSpacing::DEFAULT.double_extra_large,
                     ),
                     if self.core.worker.borrow().is_some() {
                         self.core.language.text("Connecting…", "接続しています…")
@@ -1237,7 +1239,7 @@ impl MailView {
             AccountPage::Manage(i) => {
                 if m.accounts.get(i).is_some() {
                     buttons.push((
-                        rect(b.origin.x + 24.0, b.origin.y + 346.0, 152.0, 30.0),
+                        rect(b.origin.x + UiSpacing::DEFAULT.extra_large, b.origin.y + ui_size::LOGIN_ACTION_Y, ui_size::ACTION_WIDTH_LARGE, ui_size::ACTION_HEIGHT),
                         self.core
                             .language
                             .text("Remove Account…", "アカウントを削除…")
@@ -1248,12 +1250,12 @@ impl MailView {
             }
             AccountPage::Remove(i) => {
                 buttons.push((
-                    rect(b.origin.x + 24.0, b.origin.y + 270.0, 96.0, 32.0),
+                    rect(b.origin.x + UiSpacing::DEFAULT.extra_large, b.origin.y + ui_size::CONFIRM_Y, ui_size::CONFIRM_WIDTH, UiSpacing::DEFAULT.double_extra_large),
                     self.core.language.text("Cancel", "キャンセル").into(),
                     Action::AccountBack,
                 ));
                 buttons.push((
-                    rect(b.origin.x + w - 176.0, b.origin.y + 270.0, 152.0, 32.0),
+                    rect(b.origin.x + w - ui_size::CONFIRM_INSET, b.origin.y + ui_size::CONFIRM_Y, ui_size::ACTION_WIDTH_LARGE, UiSpacing::DEFAULT.double_extra_large),
                     self.core
                         .language
                         .text("Remove Account", "アカウントを削除")
@@ -1387,10 +1389,10 @@ impl MailView {
         };
         Text::styled(title, TextRole::TitleSmall).paint(
             rect(
-                b.origin.x + 24.0,
-                b.origin.y + 68.0,
-                b.size.width - 48.0,
-                28.0,
+                b.origin.x + UiSpacing::DEFAULT.extra_large,
+                b.origin.y + ui_size::TITLE_TOP,
+                b.size.width - UiSpacing::DEFAULT.huge,
+                ui_size::HEADER_HEIGHT,
             ),
             c,
         );
@@ -1398,10 +1400,10 @@ impl MailView {
             .color(c.theme.colors.text_secondary)
             .paint(
                 rect(
-                    b.origin.x + 24.0,
-                    b.origin.y + 100.0,
-                    b.size.width - 48.0,
-                    36.0,
+                    b.origin.x + UiSpacing::DEFAULT.extra_large,
+                    b.origin.y + ui_size::SUBTITLE_TOP,
+                    b.size.width - UiSpacing::DEFAULT.huge,
+                    ui_size::SUBTITLE_HEIGHT,
                 ),
                 c,
             );
@@ -1414,10 +1416,10 @@ impl MailView {
                 .color(c.theme.colors.text_secondary)
                 .paint(
                     rect(
-                        b.origin.x + 24.0,
-                        b.origin.y + 382.0,
-                        b.size.width - 48.0,
-                        52.0,
+                        b.origin.x + UiSpacing::DEFAULT.extra_large,
+                        b.origin.y + ui_size::WARNING_TOP,
+                        b.size.width - UiSpacing::DEFAULT.huge,
+                        ui_size::WARNING_HEIGHT,
                     ),
                     c,
                 );
@@ -1431,10 +1433,10 @@ impl MailView {
                 .color(c.theme.colors.text_secondary)
                 .paint(
                     rect(
-                        b.origin.x + 24.0,
-                        b.origin.y + f.submit_y() + 46.0,
-                        b.size.width - 48.0,
-                        28.0,
+                        b.origin.x + UiSpacing::DEFAULT.extra_large,
+                        b.origin.y + f.submit_y() + ui_size::STATUS_GAP,
+                        b.size.width - UiSpacing::DEFAULT.huge,
+                        ui_size::HEADER_HEIGHT,
                     ),
                     c,
                 );
@@ -1472,10 +1474,10 @@ impl MailView {
                             .color(c.theme.colors.text_secondary)
                             .paint(
                                 rect(
-                                    b.origin.x + 24.0,
-                                    b.origin.y + 146.0 + n as f32 * 62.0,
-                                    b.size.width - 48.0,
-                                    20.0,
+                                    b.origin.x + UiSpacing::DEFAULT.extra_large,
+                                    b.origin.y + ui_size::FIRST_LABEL + n as f32 * ui_size::FIELD_PITCH,
+                                    b.size.width - UiSpacing::DEFAULT.huge,
+                                    ui_size::LABEL_HEIGHT,
                                 ),
                                 c,
                             );
@@ -1483,10 +1485,10 @@ impl MailView {
                             &value,
                             TextRole::Body,
                             rect(
-                                b.origin.x + 24.0,
-                                b.origin.y + 168.0 + n as f32 * 62.0,
-                                b.size.width - 48.0,
-                                24.0,
+                                b.origin.x + UiSpacing::DEFAULT.extra_large,
+                                b.origin.y + ui_size::FIRST_FIELD + n as f32 * ui_size::FIELD_PITCH,
+                                b.size.width - UiSpacing::DEFAULT.huge,
+                                UiSpacing::DEFAULT.extra_large,
                             ),
                             c,
                             c.theme.colors.text_primary,
@@ -1499,10 +1501,10 @@ impl MailView {
                 if let Some(a) = m.accounts.get(i) {
                     Text::body(&a.config.email).paint(
                         rect(
-                            b.origin.x + 24.0,
-                            b.origin.y + 158.0,
-                            b.size.width - 48.0,
-                            28.0,
+                            b.origin.x + UiSpacing::DEFAULT.extra_large,
+                            b.origin.y + ui_size::CONFIRM_TITLE,
+                            b.size.width - UiSpacing::DEFAULT.huge,
+                            ui_size::HEADER_HEIGHT,
                         ),
                         c,
                     );
@@ -1513,10 +1515,10 @@ impl MailView {
                     .color(c.theme.colors.text_secondary)
                     .paint(
                         rect(
-                            b.origin.x + 24.0,
-                            b.origin.y + 198.0,
-                            b.size.width - 48.0,
-                            60.0,
+                            b.origin.x + UiSpacing::DEFAULT.extra_large,
+                            b.origin.y + ui_size::CONFIRM_BODY,
+                            b.size.width - UiSpacing::DEFAULT.huge,
+                            ui_size::BODY_HEIGHT,
                         ),
                         c,
                     );
@@ -1534,14 +1536,14 @@ impl MailView {
             f.feedback.borrow().clone()
         };
         let y = if f.page.get() == AccountPage::Details {
-            f.submit_y() + 84.0
+            f.submit_y() + ui_size::FEEDBACK_GAP
         } else {
-            self.account_height() - 100.0
+            self.account_height() - ui_size::FEEDBACK_BOTTOM
         };
         Text::caption(feedback)
             .color(c.theme.colors.text_secondary)
             .paint(
-                rect(b.origin.x + 24.0, b.origin.y + y, b.size.width - 48.0, 88.0),
+                rect(b.origin.x + UiSpacing::DEFAULT.extra_large, b.origin.y + y, b.size.width - UiSpacing::DEFAULT.huge, ui_size::FEEDBACK_HEIGHT),
                 c,
             );
     }
@@ -1585,9 +1587,9 @@ impl MailView {
     }
     fn folder_heading(&self, b: Rect, c: &mut MeasureContext<'_>) -> (Text, Rect) {
         let reserved = if self.core.model.borrow().folders_open {
-            60.0
+            reading_panes::FOLDER_TITLE_RESERVED
         } else {
-            32.0
+            UiSpacing::DEFAULT.double_extra_large
         };
         let label = Text::label(self.core.language.text("Mailboxes", "メールボックス"))
             .color(c.theme.colors.text_secondary);
@@ -1595,10 +1597,10 @@ impl MailView {
         let height = label
             .measure(Constraints::loose(Size::new(width, b.size.height)), c)
             .height
-            .max(24.0);
+            .max(UiSpacing::DEFAULT.extra_large);
         (
             label,
-            rect(b.origin.x + 16.0, b.origin.y + 12.0, width, height),
+            rect(b.origin.x + UiSpacing::DEFAULT.large, b.origin.y + UiSpacing::DEFAULT.medium, width, height),
         )
     }
 
@@ -1622,17 +1624,17 @@ impl MailView {
                 )
                 .paint(
                     rect(
-                        b.origin.x + b.size.width - 40.0,
-                        b.origin.y + 8.0,
-                        32.0,
-                        32.0,
+                        b.origin.x + b.size.width - UiSpacing::DEFAULT.triple_extra_large,
+                        b.origin.y + UiSpacing::DEFAULT.small,
+                        UiSpacing::DEFAULT.double_extra_large,
+                        UiSpacing::DEFAULT.double_extra_large,
                     ),
                     c,
                 );
         }
         self.core
             .scroll(Content::Folders)
-            .paint(Layout::content(b, heading.size.height + 24.0), c);
+            .paint(Layout::content(b, heading.size.height + UiSpacing::DEFAULT.extra_large), c);
     }
     // Paint and input use exactly the same controls and frames at every width.
     fn action_toolbar(&self, l: &Layout) -> ActionToolbar<Action> {
@@ -1848,7 +1850,7 @@ impl MailView {
             .gap(StackGap::Small)
             .child(self.close_draft_button().toolbar())
             .child(
-                Text::label(if width >= 440.0 {
+                Text::label(if width >= ui_size::WIDE_THRESHOLD {
                     self.core.language.text("New Message", "新規メール")
                 } else {
                     ""
@@ -2029,7 +2031,7 @@ impl ComposeFrames {
         let form_width = b.size.width.min(layout.content_max_width);
         let left = b.origin.x + (b.size.width - form_width) * 0.5 + inset;
         let width = (form_width - inset * 2.0).max(0.0);
-        let label = theme.typography.label.size * 5.0;
+        let label = theme.typography.label.size * reading_panes::LABEL_EM;
         let row = layout.control_height + spacing.small;
         let field = |y| rect(left + label, y, width - label, layout.control_height);
         let from = field(b.origin.y + layout.top_bar_height + spacing.extra_small);
@@ -2167,11 +2169,11 @@ impl View for MailView {
         Toolbar::bottom(Text::metadata(self.core.status.borrow().clone()).single_line(true))
             .paint(footer, c);
         if self.core.model.borrow().folders_open {
-            fill(b, c.theme.colors.text_primary.with_alpha(40), c);
+            fill(b, c.theme.colors.text_primary.with_alpha(appcore::viewkit::theme::component_metrics::opacity::MODAL_SCRIM), c);
             let panel = rect(
                 b.origin.x,
                 b.origin.y,
-                (b.size.width - 40.0).clamp(0.0, 280.0),
+                (b.size.width - UiSpacing::DEFAULT.triple_extra_large).clamp(0.0, ui_size::HEADING_MAX),
                 b.size.height,
             );
             let mut scope = AccessibilityNode::new(AccessibilityRole::Dialog, panel);
@@ -2292,7 +2294,7 @@ impl View for MailView {
             let panel = rect(
                 b.origin.x,
                 b.origin.y,
-                (b.size.width - 40.0).clamp(0.0, 280.0),
+                (b.size.width - UiSpacing::DEFAULT.triple_extra_large).clamp(0.0, ui_size::HEADING_MAX),
                 b.size.height,
             );
             if let ViewEvent::PointerPressed { position, .. } = event {
@@ -2545,10 +2547,10 @@ impl MailView {
                     )
                     .handle_event(
                         rect(
-                            b.origin.x + b.size.width - 40.0,
-                            b.origin.y + 8.0,
-                            32.0,
-                            32.0,
+                            b.origin.x + b.size.width - UiSpacing::DEFAULT.triple_extra_large,
+                            b.origin.y + UiSpacing::DEFAULT.small,
+                            UiSpacing::DEFAULT.double_extra_large,
+                            UiSpacing::DEFAULT.double_extra_large,
                         ),
                         event,
                         c,
@@ -2557,7 +2559,7 @@ impl MailView {
         }
         let (_, heading) = self.folder_heading(b, &mut c.measure_context());
         r.merge(self.core.scroll(Content::Folders).handle_event(
-            Layout::content(b, heading.size.height + 24.0),
+            Layout::content(b, heading.size.height + UiSpacing::DEFAULT.extra_large),
             event,
             c,
         ))
@@ -2572,10 +2574,10 @@ impl MailView {
                 return None;
             }
             if l.sidebar
-                .is_some_and(|s| (p.x - s.origin.x - s.size.width).abs() < 4.0)
+                .is_some_and(|s| (p.x - s.origin.x - s.size.width).abs() < UiSpacing::DEFAULT.extra_small)
             {
                 Some(Split::Sidebar)
-            } else if (p.x - list.origin.x - list.size.width).abs() < 4.0 {
+            } else if (p.x - list.origin.x - list.size.width).abs() < UiSpacing::DEFAULT.extra_small {
                 Some(Split::List)
             } else {
                 None
@@ -2597,10 +2599,10 @@ impl MailView {
                     let mut m = self.core.model.borrow_mut();
                     match split {
                         Split::Sidebar => {
-                            m.sidebar_width = (position.x - l.bounds.origin.x).clamp(160.0, 240.0)
+                            m.sidebar_width = (position.x - l.bounds.origin.x).clamp(reading_panes::SIDEBAR_MIN, reading_panes::SIDEBAR_MAX)
                         }
                         Split::List => {
-                            m.list_width = (position.x - list.origin.x).clamp(260.0, 400.0)
+                            m.list_width = (position.x - list.origin.x).clamp(reading_panes::LIST_MIN, reading_panes::LIST_MAX)
                         }
                     };
                     c.set_cursor(CursorIcon::EwResize);
@@ -2655,7 +2657,7 @@ impl Contents {
         );
         for (account, title) in accounts {
             stack = stack.child(
-                Padding::only(12.0, 12.0, 4.0, 12.0)
+                Padding::only(UiSpacing::DEFAULT.medium, UiSpacing::DEFAULT.medium, UiSpacing::DEFAULT.extra_small, UiSpacing::DEFAULT.medium)
                     .content(Text::caption(title).color(theme.colors.text_secondary)),
             );
             let folders: &[Folder] = if account.is_none() {
@@ -2815,8 +2817,8 @@ impl Contents {
                 );
         }
         // A readable line length on large displays, without enclosing the message in a card.
-        let margin = if width > 760.0 {
-            (width - 704.0) / 2.0
+        let margin = if width > ui_size::WIDE_FORM {
+            (width - ui_size::FORM_MAX) / 2.0
         } else {
             theme.spacing.extra_large
         };
