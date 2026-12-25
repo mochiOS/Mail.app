@@ -1,8 +1,8 @@
 use crate::account_ui::{AccountForm, AccountPage, Provider};
 use crate::backend::{self, Account, Error, Result};
 #[cfg(test)]
-use crate::layout::MESSAGE_ROW_HEIGHT;
-use crate::layout::{Layout, MailboxMetrics, STATUS_HEIGHT, Width};
+use crate::layout::{MESSAGE_ROW_HEIGHT, STATUS_HEIGHT};
+use crate::layout::{Layout, MailboxMetrics, Width};
 use crate::model::{Folder, Mailbox, Model, Page};
 use crate::protocol::ImapFlag;
 #[cfg(test)]
@@ -1871,20 +1871,20 @@ impl MailView {
         ] {
             self.core.draft.subject_field.label(label).paint(
                 rect(
-                    frames.form.origin.x + 16.0,
+                    frames.body.origin.x,
                     frame.origin.y,
-                    56.0,
+                    (frame.origin.x - frames.body.origin.x - c.theme.spacing.small).max(0.0),
                     frame.size.height,
                 ),
                 c,
             );
         }
-        for y in [frames.to.origin.y - 1.0, frames.subject.origin.y + 35.0] {
+        for y in [frames.to.origin.y - 1.0, frames.subject.origin.y + frames.subject.size.height + c.theme.spacing.extra_small] {
             line(
                 rect(
-                    frames.form.origin.x + 16.0,
+                    frames.body.origin.x,
                     y,
-                    frames.form.size.width - 32.0,
+                    frames.body.size.width,
                     1.0,
                 ),
                 c,
@@ -1940,7 +1940,7 @@ impl MailView {
                 HStack::new()
                     .alignment(StackAlignment::Center)
                     .gap(StackGap::Small)
-                    .child(Text::label(label).single_line(true).layout().flex_grow(1.0))
+                    .child(self.core.draft.subject_field.label(label).layout().flex_grow(1.0))
                     .child(Glyph(SymbolName::ChevronDown)),
             )
     }
@@ -2009,7 +2009,6 @@ impl MailView {
 }
 struct ComposeFrames {
     toolbar: Rect,
-    form: Rect,
     #[cfg(test)]
     close: Rect,
     #[cfg(test)]
@@ -2023,58 +2022,43 @@ struct ComposeFrames {
 }
 impl ComposeFrames {
     fn new(b: Rect) -> Self {
-        let form = rect(
-            b.origin.x + ((b.size.width - 760.0) / 2.0).max(0.0),
-            b.origin.y,
-            b.size.width.min(760.0),
-            b.size.height,
+        let theme = Theme::current();
+        let layout = theme.layout;
+        let spacing = theme.spacing;
+        let inset = spacing.large;
+        let form_width = b.size.width.min(layout.content_max_width);
+        let left = b.origin.x + (b.size.width - form_width) * 0.5 + inset;
+        let width = (form_width - inset * 2.0).max(0.0);
+        let label = theme.typography.label.size * 5.0;
+        let row = layout.control_height + spacing.small;
+        let field = |y| rect(left + label, y, width - label, layout.control_height);
+        let from = field(b.origin.y + layout.top_bar_height + spacing.extra_small);
+        let to = field(from.origin.y + row);
+        let recipient_hint = rect(
+            to.origin.x + spacing.small,
+            to.origin.y + to.size.height,
+            to.size.width - spacing.small,
+            theme.typography.caption.line_height,
         );
-        let row = if b.size.height < 440.0 { 34.0 } else { 40.0 };
-        let field = |y| {
-            rect(
-                form.origin.x + 80.0,
-                b.origin.y + y,
-                form.size.width - 96.0,
-                32.0,
-            )
-        };
-        let from = field(52.0);
-        let to = field(52.0 + row);
-        let subject = field(52.0 + row * 2.0 + 20.0);
+        let subject = field(to.origin.y + row + recipient_hint.size.height);
         let footer = rect(
             b.origin.x,
-            b.origin.y + (b.size.height - STATUS_HEIGHT).max(0.0),
+            b.origin.y + (b.size.height - layout.status_bar_height).max(0.0),
             b.size.width,
-            STATUS_HEIGHT.min(b.size.height),
+            layout.status_bar_height.min(b.size.height),
         );
-        let body_y = subject.origin.y + 44.0;
+        let body_y = subject.origin.y + subject.size.height + spacing.medium;
         Self {
-            toolbar: rect(b.origin.x, b.origin.y, b.size.width, 48.0),
-            form,
+            toolbar: rect(b.origin.x, b.origin.y, b.size.width, layout.top_bar_height),
             #[cfg(test)]
-            close: rect(b.origin.x + 12.0, b.origin.y + 9.0, 120.0, 30.0),
+            close: rect(b.origin.x + theme.toolbar_inset(), b.origin.y + (layout.top_bar_height - layout.control_height) * 0.5, layout.control_min_width, layout.control_height),
             #[cfg(test)]
-            send: rect(
-                b.origin.x + b.size.width - 100.0,
-                b.origin.y + 9.0,
-                88.0,
-                30.0,
-            ),
+            send: rect(b.origin.x + b.size.width - theme.toolbar_inset() - layout.control_min_width, b.origin.y + (layout.top_bar_height - layout.control_height) * 0.5, layout.control_min_width, layout.control_height),
             from,
             to,
             subject,
-            recipient_hint: rect(
-                to.origin.x + 8.0,
-                to.origin.y + 32.0,
-                to.size.width - 8.0,
-                20.0,
-            ),
-            body: rect(
-                form.origin.x + 16.0,
-                body_y,
-                form.size.width - 32.0,
-                footer.origin.y - body_y - 8.0,
-            ),
+            recipient_hint,
+            body: rect(left, body_y, width, footer.origin.y - body_y - spacing.small),
             footer,
         }
     }

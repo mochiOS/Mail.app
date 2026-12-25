@@ -22,11 +22,10 @@ pub struct Layout {
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::new(x, y, w.max(0.0), h.max(0.0))
 }
-pub const TOOLBAR_HEIGHT: f32 = 48.0;
-pub const MESSAGE_ROW_HEIGHT: f32 = 88.0;
-pub const STATUS_HEIGHT: f32 = 40.0;
-const SEARCH_HEIGHT: f32 = 30.0;
-const SEARCH_GAP: f32 = 12.0;
+#[cfg(test)]
+pub const MESSAGE_ROW_HEIGHT: f32 = Theme::DEFAULT.layout.settings_description_row_height;
+#[cfg(test)]
+pub const STATUS_HEIGHT: f32 = Theme::DEFAULT.layout.status_bar_height;
 
 #[derive(Clone, Copy)]
 pub struct MailboxMetrics {
@@ -37,6 +36,8 @@ pub struct MailboxMetrics {
     pub message_row_height: f32,
     pub status_height: f32,
     search_height: f32,
+    toolbar_height: f32,
+    search_gap: f32,
 }
 
 impl MailboxMetrics {
@@ -63,13 +64,15 @@ impl MailboxMetrics {
                 + theme.list.row_padding * 2.0
                 + theme.spacing.extra_small * 2.0)
                 .ceil()
-                .max(MESSAGE_ROW_HEIGHT),
+                .max(theme.layout.settings_description_row_height),
             status_height: (caption + theme.spacing.medium * 2.0)
                 .ceil()
-                .max(STATUS_HEIGHT),
+                .max(theme.layout.status_bar_height),
             search_height: (body + theme.spacing.extra_small * 2.0)
                 .ceil()
-                .max(SEARCH_HEIGHT),
+                .max(theme.layout.control_height),
+            toolbar_height: theme.layout.top_bar_height,
+            search_gap: theme.spacing.medium,
         }
     }
 
@@ -112,7 +115,7 @@ impl Layout {
                 metrics,
             };
         }
-        let content = Self::content(b, TOOLBAR_HEIGHT);
+        let content = Self::content(b, metrics.toolbar_height);
         if width == Width::Compact {
             return Self {
                 width,
@@ -165,7 +168,7 @@ impl Layout {
             self.bounds.origin.x,
             self.bounds.origin.y,
             self.bounds.size.width,
-            TOOLBAR_HEIGHT.min(self.bounds.size.height),
+            self.metrics.toolbar_height.min(self.bounds.size.height),
         )
     }
     pub fn search(&self) -> Option<Rect> {
@@ -181,7 +184,7 @@ impl Layout {
     pub fn list_body(&self) -> Option<Rect> {
         self.list.map(|b| {
             let search_bottom = self.metrics.search_offset(self.width) + self.metrics.search_height;
-            Self::content(b, search_bottom + SEARCH_GAP)
+            Self::content(b, search_bottom + self.metrics.search_gap)
         })
     }
     pub fn floating_compose(&self) -> Option<Rect> {
