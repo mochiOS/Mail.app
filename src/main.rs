@@ -21,7 +21,7 @@ impl App for MailApp {
     }
     fn window(&self) -> WindowOptions {
         WindowOptions::new(self.view.title())
-            .size(1080.0, 720.0)
+            .size_profile(appcore::viewkit::app::WindowProfile::ThreePane)
             .resizable(true)
     }
     fn body(&self, _: &ViewContext) -> Self::Body {
