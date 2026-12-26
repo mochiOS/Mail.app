@@ -137,6 +137,7 @@ struct Core {
     form: AccountForm,
     worker: RefCell<Option<mpsc::Receiver<Result<Reply>>>>,
     sending: Cell<bool>,
+    confirming_close: Cell<bool>,
     active_flag: RefCell<Option<FlagChange>>,
     flag_queue: RefCell<VecDeque<FlagChange>>,
     flag_error: Cell<Option<Error>>,
@@ -1038,6 +1039,7 @@ impl MailView {
                 form: AccountForm::new(language),
                 worker: RefCell::new(None),
                 sending: Cell::new(false),
+                confirming_close: Cell::new(false),
                 active_flag: RefCell::new(None),
                 flag_queue: RefCell::new(VecDeque::new()),
                 flag_error: Cell::new(None),
@@ -1075,6 +1077,51 @@ impl MailView {
         };
         view
     }
+    pub fn request_close(&self) -> bool {
+        let core = &self.core;
+        let language = core.language;
+        if core.confirming_close.get() {
+            return false;
+        }
+        if core.sending.get() {
+            *core.status.borrow_mut() = language.text(
+                "Wait for sending to finish before closing Mail.",
+                "メールの送信が終わってから閉じてください。",
+            ).into();
+            return false;
+        }
+        core.save_draft();
+        let has_content = core.drafts.borrow().values().any(|draft| {
+            !draft.to.is_empty() || !draft.subject.is_empty() || !draft.body.is_empty()
+        });
+        if !has_content {
+            return true;
+        }
+
+        core.confirming_close.set(true);
+        let discard = Rc::clone(core);
+        let cancel = Rc::clone(core);
+        appcore::viewkit::request_confirmation_window(
+            language.text("Discard unsent drafts?", "未送信の下書きを破棄しますか？"),
+            language.text(
+                "All drafts are temporary. Closing Mail will permanently delete them.",
+                "メールを終了すると、編集中の内容と下書き一覧のメールがすべて失われます。",
+            ),
+            language.text("Discard and Quit", "破棄して終了"),
+            language.text("Cancel", "キャンセル"),
+            move || {
+                discard.confirming_close.set(false);
+                if !discard.sending.get() {
+                    discard.drafts.borrow_mut().clear();
+                    discard.active_draft.set(None);
+                    request_quit();
+                }
+            },
+            move || cancel.confirming_close.set(false),
+        );
+        false
+    }
+
     pub fn title(&self) -> &'static str {
         self.core.language.text("Mail", "メール")
     }
@@ -3513,6 +3560,33 @@ mod tests {
         );
         assert!(f.view.core.model.borrow().selected.is_none());
     }
+    #[test]
+    fn close_protects_live_and_background_drafts_but_ignores_empty_ones() {
+        let f = Fixture::new(400.0);
+        assert!(f.view.request_close());
+        let core = &f.view.core;
+        core.begin_draft(String::new(), String::new(), String::new());
+        assert!(f.view.request_close());
+        core.draft.body.set_value("まだ送信していません");
+        assert!(!f.view.request_close());
+        assert!(core.confirming_close.get());
+        assert!(!f.view.request_close());
+        core.confirming_close.set(false);
+        core.begin_draft(String::new(), String::new(), String::new());
+        assert!(!f.view.request_close());
+        assert_eq!(core.drafts.borrow().len(), 2);
+    }
+
+    #[test]
+    fn close_waits_for_delivery_and_does_not_offer_discard_while_sending() {
+        let f = Fixture::new(400.0);
+        f.view.core.sending.set(true);
+        assert!(!f.view.request_close());
+        assert!(!f.view.core.confirming_close.get());
+        f.view.core.sending.set(false);
+        assert!(f.view.request_close());
+    }
+
     #[test]
     fn independent_in_session_drafts_survive_navigation_and_resizing() {
         let f = Fixture::new(400.0);

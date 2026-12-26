@@ -24,6 +24,9 @@ impl App for MailApp {
             .size_profile(appcore::viewkit::app::WindowProfile::ThreePane)
             .resizable(true)
     }
+    fn close_requested(&mut self) -> bool {
+        self.view.request_close()
+    }
     fn body(&self, _: &ViewContext) -> Self::Body {
         self.view.clone()
     }
