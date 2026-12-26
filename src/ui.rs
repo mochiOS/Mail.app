@@ -463,10 +463,10 @@ impl Core {
                         .into();
                     }
                     Reply::Added(a) => {
+                        self.close_draft();
                         if self.preview.replace(false) {
                             *m = Model::empty();
                             self.drafts.borrow_mut().clear();
-                            self.active_draft.set(None);
                             self.accounts_loaded.set(true);
                         }
                         let index = m.accounts.len();
@@ -484,6 +484,7 @@ impl Core {
                             .into();
                     }
                     Reply::Removed(i) => {
+                        self.close_draft();
                         m.accounts.remove(i);
                         self.drafts.borrow_mut().retain(|_, d| d.sender != i);
                         for d in self.drafts.borrow_mut().values_mut() {
@@ -491,7 +492,6 @@ impl Core {
                                 d.sender -= 1;
                             }
                         }
-                        self.active_draft.set(None);
                         self.draft.to.set_value("");
                         self.draft.subject.set_value("");
                         self.draft.body.set_value("");
@@ -586,6 +586,11 @@ impl Core {
             self.start(job);
         }
         self.start_next_flag();
+    }
+    // Detach the editor before another mailbox can change the default sender.
+    fn close_draft(&self) {
+        self.save_draft();
+        self.active_draft.set(None);
     }
     fn save_draft(&self) {
         if let Some(id) = self.active_draft.get() {
@@ -906,7 +911,6 @@ impl Core {
                 }
             }
             Action::SaveDraft => {
-                self.save_draft();
                 m.page = m.previous_page;
                 if self.worker.borrow().is_none() && self.flag_error.get().is_none() {
                     *self.status.borrow_mut() = self
@@ -1005,6 +1009,9 @@ impl Core {
                 }
             }
             Action::Details => {}
+        }
+        if m.page != Page::Compose {
+            self.close_draft();
         }
         drop(m);
         self.start_next_flag();
@@ -3879,6 +3886,21 @@ mod tests {
         );
         assert_eq!(request.items.len(), 2);
     }
+    #[test]
+    fn saving_then_changing_the_default_sender_does_not_rewrite_a_closed_draft() {
+        let f = Fixture::new(1080.0);
+        with_accounts(&f);
+        let core = &f.view.core;
+        core.apply(Action::New, true);
+        core.draft.body.set_value("personal");
+        let id = core.active_draft.get().unwrap();
+        core.apply(Action::SaveDraft, true);
+        core.sender.set(1);
+        core.apply(Action::ResumeDraft(id), true);
+        assert_eq!(core.sender.get(), 0);
+        assert_eq!(core.draft.body.value(), "personal");
+    }
+
     #[test]
     fn draft_sender_and_reply_account_survive_switches() {
         let f = Fixture::new(1080.0);
